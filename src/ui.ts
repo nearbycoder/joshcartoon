@@ -12,6 +12,8 @@ const list = (key: string) => ({
   get(): string[] { try { return JSON.parse(localStorage.getItem(key) ?? '[]'); } catch { return []; } },
   add(id: string) { const now = this.get(); if (now.includes(id)) return false; try { localStorage.setItem(key, JSON.stringify([...now, id])); } catch {} return true; },
 });
+/** Something this tab should remember until it's closed. */
+export function kept<T>(key: string, blank: T) { let now = blank; try { now = JSON.parse(sessionStorage.getItem(key) ?? 'null') ?? blank; } catch {} return { now, save() { try { sessionStorage.setItem(key, JSON.stringify(this.now)); } catch {} } }; }
 export const seen = list('jc-seen'), basket = list('jc-eggs');
 /** One more time through this cartoon. How many is that? */
 export function tally(id: string) { try { const all = JSON.parse(localStorage.getItem('jc-runs') ?? '{}') as Record<string, number>; all[id] = (all[id] ?? 0) + 1; localStorage.setItem('jc-runs', JSON.stringify(all)); return all[id]; } catch { return 1; } }

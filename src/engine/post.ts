@@ -14,8 +14,9 @@ export class Post {
   private soft: THREE.ShaderMaterial; private occ: THREE.ShaderMaterial; private glow: THREE.ShaderMaterial; private blur: THREE.ShaderMaterial; private mix: THREE.ShaderMaterial; private mirror: THREE.ShaderMaterial; private slow = 0; private size = new THREE.Vector2();
   constructor(private gl: THREE.WebGLRenderer) {
     const u = this.un = { tA: { value: null }, tD: { value: null }, tB: { value: null }, tG: { value: null }, tG2: { value: null }, tO: { value: null }, uPx: { value: new THREE.Vector2() }, uN: { value: 0.1 }, uF: { value: 120 }, uFocus: { value: 13 }, uSoft: { value: 0.03 }, uDeep: { value: 3 }, uPunch: { value: 0 }, uIris: { value: 1 }, uAt: { value: new THREE.Vector2(0.5, 0.5) }, uLines: { value: 0 }, uTime: { value: 0 }, uA: { value: 1.78 }, uVig: { value: 1 }, uSat: { value: 1 }, uWarm: { value: new THREE.Color(1, 1, 1) }, uFade: { value: 0 }, tR: { value: null }, uWet: { value: 0 }, uVP: { value: new THREE.Matrix4() }, uInv: { value: new THREE.Matrix4() }, uEye: { value: new THREE.Vector3() } };
+    // alpha is 0 where t.word() has been, and lettering is never out of focus
     // half size, weighted by how out of focus it is, so sharp people don't smear into the wall behind them
-    this.soft = pass(DEPTH + `uniform sampler2D tA; uniform vec2 uPx; void main(){ vec4 s = vec4(0.0); for (int i = 0; i < 4; i++) { vec2 p = u + (vec2(float(i % 2), float(i / 2)) - .5) * uPx * 1.0; float c = coc(vz(p)) + .002; s += vec4(min(texture2D(tA, p).rgb, vec3(4.0)) * c, c); } gl_FragColor = s * .25; }`, u);
+    this.soft = pass(DEPTH + `uniform sampler2D tA; uniform vec2 uPx; void main(){ vec4 s = vec4(0.0); for (int i = 0; i < 4; i++) { vec2 p = u + (vec2(float(i % 2), float(i / 2)) - .5) * uPx * 1.0; vec4 q = texture2D(tA, p); float c = coc(vz(p)) * min(q.a, 1.0) + .002; s += vec4(min(q.rgb, vec3(4.0)) * c, c); } gl_FragColor = s * .25; }`, u);
     this.glow = pass(`uniform sampler2D tA; uniform vec2 uPx; void main(){ vec3 s = vec3(0.0); for (int i = 0; i < 4; i++) { vec3 c = min(texture2D(tA, u + (vec2(float(i % 2), float(i / 2)) - .5) * uPx * 2.0).rgb, vec3(6.0)); float m = max(c.r, max(c.g, c.b)); s += c * smoothstep(1.12, 1.7, m); } gl_FragColor = vec4(s * .25, 1.0); }`, u);
     this.blur = pass(`uniform sampler2D tI; uniform vec2 uD; void main(){ vec4 s = texture2D(tI, u) * .1964; s += (texture2D(tI, u + uD * 1.411) + texture2D(tI, u - uD * 1.411)) * .2969; s += (texture2D(tI, u + uD * 3.294) + texture2D(tI, u - uD * 3.294)) * .0945; s += (texture2D(tI, u + uD * 5.176) + texture2D(tI, u - uD * 5.176)) * .0104; gl_FragColor = s; }`, { tI: { value: null }, uD: { value: new THREE.Vector2() } });
     this.occ = pass(DEPTH + `uniform float uA; void main(){ float z = vz(u), ao = 0.0, a0 = fract(52.9829 * fract(dot(gl_FragCoord.xy, vec2(.06711, .00584)))) * 6.283, R = clamp(2.1 / z, .004, .1);
@@ -29,7 +30,7 @@ export class Post {
     this.mix = pass(DEPTH + `uniform sampler2D tA, tB, tG, tG2, tO, tR; uniform float uWet; uniform vec2 uPx, uAt; uniform float uPunch, uIris, uLines, uTime, uA, uVig, uSat, uFade; uniform vec3 uWarm;
       float h(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       vec3 sRGB(vec3 c){ return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(.41666)) - .055, step(.0031308, c)); }
-      vec3 shot(vec2 p){ vec3 a = texture2D(tA, p).rgb; float c = coc(vz(p)); vec4 b = texture2D(tB, p); return mix(a, b.rgb / max(b.a, 1e-4), smoothstep(.08, .6, c)); }
+      vec3 shot(vec2 p){ vec4 a = texture2D(tA, p); float c = coc(vz(p)); vec4 b = texture2D(tB, p); return mix(a.rgb, b.rgb / max(b.a, 1e-4), smoothstep(.08, .6, c) * min(a.a, 1.0)); }
       void main(){
         vec2 q = u, d = u - .5; vec3 c;
         if (uPunch > .004) { q = .5 + d * (1.0 - uPunch * .05); vec2 o = d * uPunch * .022; c = vec3(shot(q + o).r, shot(q).g, shot(q - o).b); } else c = shot(q);

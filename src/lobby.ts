@@ -14,7 +14,7 @@ export interface Lobby { stage: Stage; say(key: string): Promise<boolean>; stop(
 export function lobby(host: HTMLElement, bubble: HTMLElement, egg: (id: string) => void): Lobby {
   const mk = (t: string) => document.createElement(t), over = mk('div'); over.className = 'over'; host.append(over);
   const els = { host, over, caption: bubble, deck: mk('div'), hud: mk('p'), goo: mk('canvas'), prompt: mk('p') } as unknown as Els;
-  let loaded: Promise<void> | null = null; const voices = () => loaded ?? (navigator.onLine ? loaded = loadPack('lobby').then(p => { s.pack = p; }) : Promise.resolve());
+  let loaded: Promise<void> | null = null; const voices = () => loaded ?? (navigator.onLine ? loaded = loadPack('lobby').then(p => { s.pack = p; if (!p) loaded = null; }) : Promise.resolve());
   const n: Record<string, number> = {}; const turn = (k: string, of: number) => { n[k] = (n[k] ?? -1) + 1; return n[k] % of; };
   const s = new Stage({ id: 'lobby', title: '', series: 'In a Blender', blurb: '', news: [''], vo: LOBBY, play: async t => {
     t.noFit = true; t.scenery({ wall: '#9fd3c7', wall2: '#84c2b4', pattern: 'tiles', floor: '#d98c4a', bare: true });

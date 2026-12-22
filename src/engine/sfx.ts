@@ -16,11 +16,14 @@ export function audio() {
     voBus = ac.createGain(); voBus.gain.value = 1.15; voBus.connect(master);
     musBus = ac.createGain(); musBus.gain.value = 0.13; musBus.connect(duck);
     noiseBuf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+    // nobody's looking: hold that thought, or the voice runs on while the picture waits
+    document.addEventListener('visibilitychange', () => { (document.hidden ? ac!.suspend() : ac!.resume()).catch(() => {}); });
     const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   }
   return { ac, voBus };
 }
-export function resume() { audio(); if (ac!.state !== 'running') ac!.resume(); }
+/** No sound card, or the browser says no? Then it's a silent picture with captions. */
+export function resume() { try { audio(); if (ac!.state !== 'running') ac!.resume().catch(() => {}); } catch { /* the show goes on */ } }
 export function setMuted(m: boolean) { muted = m; if (ac) master.gain.value = m ? 0 : 1; }
 export const isMuted = () => muted;
 
@@ -135,15 +138,16 @@ export function music(name: string | null) {
 export const MEDIA = `${import.meta.env?.BASE_URL ?? '/'}media/${media.version}/`;
 type Cues = Record<string, Record<string, [number, number]>>;
 let cues: Promise<Cues> | null = null;
-export function cueSheet() { return cues ??= fetch(MEDIA + 'vo/index.json').then(r => (r.ok ? r.json() : {})).catch(() => ({})); }
+/** A download that failed isn't worth remembering, by us or by the browser. Next time, ask again properly. */
+const flops = new Set<string>(), get = async (url: string) => { try { const r = await fetch(url, flops.has(url) ? { cache: 'reload' } : {}); if (!r.ok) throw Error(`${r.status}`); return r; } catch (e) { flops.add(url); throw e; } };
+export function cueSheet() { return cues ??= get(MEDIA + 'vo/index.json').then(r => r.json() as Promise<Cues>).catch(() => { cues = null; return {}; }); }
 export async function loadPack(id: string) {
-  audio();
-  const c = (await cueSheet())[id];
+  const c = (await cueSheet())[id], url = `${MEDIA}vo/${id}.mp3`;
   if (!c) return null;
   try {
-    const r = await fetch(`${MEDIA}vo/${id}.mp3`); if (!r.ok) return null;
+    audio(); const r = await get(url);
     return { cues: c, buf: await ac!.decodeAudioData(await r.arrayBuffer()) };
-  } catch { return null; }
+  } catch { flops.add(url); return null; }
 }
 export type Pack = Awaited<ReturnType<typeof loadPack>>;
 /** What the mouth should be doing, a hundred times a second, worked out from the recording. Loudness is relative to this line, so whispers move lips too. */
@@ -156,8 +160,8 @@ function lips(pack: NonNullable<Pack>, cue: number[]) {
 export function speak(pack: Pack, key: string, rate = 1) {
   const cue = pack?.cues[key]; if (!pack || !cue || !ac) return null; const s = ac.createBufferSource(), read = lips(pack, cue), ctx = ac;
   s.buffer = pack.buf; s.playbackRate.value = rate; s.connect(voBus); s.start(0, cue[0], cue[1]);
-  const now = ac.currentTime; duck.gain.cancelScheduledValues(now); duck.gain.setTargetAtTime(0.5, now, 0.03); duck.gain.setTargetAtTime(1, now + cue[1] / rate, 0.18); // everything else pipes down while somebody's talking
-  return { dur: cue[1] / rate, stop: () => { try { s.stop(); } catch {} duck.gain.cancelScheduledValues(ctx.currentTime); duck.gain.setTargetAtTime(1, ctx.currentTime, 0.12); }, level: () => read((ctx.currentTime - now) * rate) };
+  const now = ac.currentTime, t0 = performance.now(); duck.gain.cancelScheduledValues(now); duck.gain.setTargetAtTime(0.5, now, 0.03); duck.gain.setTargetAtTime(1, now + cue[1] / rate, 0.18); // everything else pipes down while somebody's talking
+  return { dur: cue[1] / rate, stop: () => { try { s.stop(); } catch {} duck.gain.cancelScheduledValues(ctx.currentTime); duck.gain.setTargetAtTime(1, ctx.currentTime, 0.12); }, level: () => read((ctx.state === 'running' ? ctx.currentTime - now : (performance.now() - t0) / 1000) * rate) }; // lips keep moving even if the sound can't
 }
 /** The same thing with no sound, driven by the cartoon's own clock. For filming. */
 export function mime(pack: Pack, key: string, now: () => number) { const cue = pack?.cues[key]; if (!pack || !cue) return null; const t0 = now(), read = lips(pack, cue); return { dur: cue[1], stop() {}, level: () => read(now() - t0) }; }

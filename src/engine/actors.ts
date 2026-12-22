@@ -1,7 +1,7 @@
 // The cast. Every body is a pile of inked meshes, so any of them can be blown apart by stage.gib().
 import * as THREE from 'three';
 import { mods } from './mods';
-import { G, M, any, grp, flat, label, lerp, clamp, rnd, toon, dress, INK, V3 } from './ink';
+import { G, M, any, grp, flat, label, lerp, litter, clamp, rnd, toon, dress, INK, V3 } from './ink';
 
 export type Mood = 'ok' | 'happy' | 'angry' | 'sad' | 'scared' | 'smug' | 'crazy' | 'dead' | 'bored' | 'shock';
 /** Face and posture. low: lower lid. lean/nod/roll: body pitch, head pitch, head tilt. arm/bend/fwd: where hands go when nobody's told them. up: how tall they stand. */
@@ -97,7 +97,7 @@ export class Actor extends THREE.Group {
       // the mouth is flat and faces aren't: let it win the depth fight by a lip's width
       mm.onBeforeCompile = q => { q.vertexShader = q.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vec4 lip = projectionMatrix * (mvPosition + vec4(0.0, 0.0, ' + (0.3 * w).toFixed(3) + ' * length(modelMatrix[1].xyz), 0.0)); gl_Position.z = lip.z / lip.w * gl_Position.w;'); }; mm.customProgramCacheKey = () => 'lip' + w.toFixed(2);
       m.position.set(0, o.mouthY ?? -r * 1.7, o.mouthZ ?? 0.1); m.rotation.x = o.mouthTilt ?? 0; m.name = 'mouth'; f.add(m);
-      this.mouth = { c, t, key: '', o }; this.parts.mouth = m;
+      litter.add(t).add(mm).add(m.geometry); this.mouth = { c, t, key: '', o }; this.parts.mouth = m;
     }
     return this;
   }

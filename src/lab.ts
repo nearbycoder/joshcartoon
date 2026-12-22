@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import * as cast from './engine/actors';
 import { Els, Stage } from './engine/stage';
 import { ORIGINAL } from './secret/frog';
-import { TOONS as ALL } from './toons';
 import type { Toon } from './engine/stage';
 import { loadPack } from './engine/sfx';
 import { M, G } from './engine/ink';
@@ -11,7 +10,7 @@ import { M, G } from './engine/ink';
 /** ?lab=house2 loads just that shelf, so one broken file doesn't stop work on the others. */
 const SHELVES = import.meta.glob<{ default: Toon[] }>('./toons/*.ts');
 export async function lab(app: HTMLElement, fonts: Promise<unknown>) {
-  const one = new URLSearchParams(location.search).get('lab'), TOONS = one ? (await SHELVES[`./toons/${one}.ts`]()).default : ALL;
+  const one = new URLSearchParams(location.search).get('lab'), TOONS = one ? (await SHELVES[`./toons/${one}.ts`]()).default : (await import('./toons')).TOONS;
   const all = new Map([...TOONS, ORIGINAL].map(t => [t.id, t]));
   const tick = (() => { const c = new MessageChannel(); let r: (() => void) | null = null; c.port1.onmessage = () => { const f = r; r = null; f?.(); }; return () => new Promise<void>(res => { r = res; c.port2.postMessage(0); }); })();
   let gl: THREE.WebGLRenderer | null = null, reel: ((n: number, from: number, to: number) => Promise<unknown>) | null = null;

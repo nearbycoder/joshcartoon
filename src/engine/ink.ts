@@ -59,6 +59,8 @@ const LIT = /* glsl */`
     gl_FragColor.rgb = col * mix(vec3(.2, .2, .34), vec3(1.0), uDim) + totalEmissiveRadiance; }
 `;
 
+/** Paint that everybody shares. The rest belongs to one cartoon and goes in the bin with it. */
+export const kept = new WeakSet<THREE.Material>();
 const mats = new Map<string, THREE.Material>();
 export type Stuff = 'fur' | 'knit' | 'cloth' | 'skin' | 'shell' | 'metal' | 'wood' | 'post';
 const STUFF: Stuff[] = ['fur', 'knit', 'cloth', 'skin', 'shell', 'metal', 'wood', 'post'];
@@ -84,7 +86,7 @@ export function toon(color: string, o: Look = {}) {
       transparent: o.opacity !== undefined, opacity: o.opacity ?? 1, depthWrite: o.opacity === undefined,
       emissive: o.glow ? c : new THREE.Color(0), emissiveIntensity: o.glow ?? 0,
     }), o);
-    m.userData = { color, o }; if (!o.map) mats.set(key, m);
+    m.userData = { color, o }; if (!o.map) { mats.set(key, m); kept.add(m); }
   }
   return m;
 }
@@ -94,6 +96,7 @@ const RIM = new THREE.ShaderMaterial({ uniforms: { uC: { value: new THREE.Color(
 #include <colorspace_fragment>
 }` });
 
+kept.add(RIM);
 const hulls = new Map<number, THREE.ShaderMaterial>();
 function hull(w: number) {
   let m = hulls.get(w);
@@ -114,7 +117,7 @@ function hull(w: number) {
 #include <colorspace_fragment>
 }`,
     });
-    hulls.set(w, m);
+    hulls.set(w, m); kept.add(m);
   }
   return m;
 }
@@ -141,22 +144,34 @@ function cached(key: string, make: () => THREE.BufferGeometry) {
   if (!g) { g = make(); g.userData.shared = true; geos.set(key, g); }
   return g;
 }
+/** A cartoon just closed. Take every shape off the graphics card (it's put back if anyone asks for it again), forget the paint and shapes once there are too many to be worth remembering, and throw out whatever was painted for that cartoon alone. */
+export function sweep() {
+  for (const g of geos.values()) g.dispose(); if (geos.size > 1500) geos.clear();
+  for (const m of [mats, dk]) if (m.size > 500) { for (const x of m.values()) x.dispose(); m.clear(); }
+  for (const x of litter) x.dispose(); litter.clear(); fresh.length = 0;
+}
+/** Things with a canvas in them, made for the cartoon that's on. */
+export const litter = new Set<{ dispose(): void }>();
+function lumpy(n: number, w: number, h: number) {
+  const g = new THREE.SphereGeometry(1, w, h), p = g.attributes.position as THREE.BufferAttribute, d = new THREE.Vector3(), rn = (i: number) => { const x = Math.sin(i * 127.1 + n * 311.7) * 43758.5453; return x - Math.floor(x); };
+  const lobes = Array.from({ length: 15 }, (_, i) => { const y = 1 - (2 * (i + 0.5)) / 15, a = i * 2.39996 + n * 1.7 + rn(i) * 0.5, q = Math.sqrt(1 - y * y), r = 0.36 + rn(i + 40) * 0.2; return { c: new THREE.Vector3(Math.cos(a) * q, y, Math.sin(a) * q).multiplyScalar(0.98 - r * 0.8), r }; });
+  for (let i = 0; i < p.count; i++) { d.fromBufferAttribute(p, i).normalize(); let R = 0.62; for (const l of lobes) { const b = d.dot(l.c), h = l.r * l.r - l.c.lengthSq() + b * b; if (h > 0) R = Math.max(R, b + Math.sqrt(h)); } p.setXYZ(i, d.x * R, d.y * R, d.z * R); }
+  g.computeVertexNormals(); return g;
+}
 export const G = {
   box: (w = 1, h = 1, d = 1, r = 0.08) => cached(`b${w},${h},${d},${r}`, () => new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2.01, h / 2.01, d / 2.01))),
   /** A cartoon cloud: several balls melted into one. */
-  puff: (n = 0) => cached(`puff${n}`, () => {
-    const g = new THREE.SphereGeometry(1, 40, 30), p = g.attributes.position as THREE.BufferAttribute, d = new THREE.Vector3(), rn = (i: number) => { const x = Math.sin(i * 127.1 + n * 311.7) * 43758.5453; return x - Math.floor(x); };
-    const lobes = Array.from({ length: 15 }, (_, i) => { const y = 1 - (2 * (i + 0.5)) / 15, a = i * 2.39996 + n * 1.7 + rn(i) * 0.5, q = Math.sqrt(1 - y * y), r = 0.36 + rn(i + 40) * 0.2; return { c: new THREE.Vector3(Math.cos(a) * q, y, Math.sin(a) * q).multiplyScalar(0.98 - r * 0.8), r }; });
-    for (let i = 0; i < p.count; i++) { d.fromBufferAttribute(p, i).normalize(); let R = 0.62; for (const l of lobes) { const b = d.dot(l.c), h = l.r * l.r - l.c.lengthSq() + b * b; if (h > 0) R = Math.max(R, b + Math.sqrt(h)); } p.setXYZ(i, d.x * R, d.y * R, d.z * R); }
-    g.computeVertexNormals(); return g;
-  }),
+  puff: (n = 0) => cached(`puff${n}`, () => lumpy(n, 40, 30)),
+  /** The same cloud for the back of the set, where the lens never has it sharp. */
+  wisp: (n = 0) => cached(`wisp${n}`, () => lumpy(n, 24, 18)),
   /** An eyebrow: fat by the nose, thin at the temple, a bit of a hedge along the top. s: which side of the face. */
   brow: (s = 1, bush = 1) => cached(`brow${s},${bush}`, () => {
     const g = new THREE.CapsuleGeometry(0.17, 1.05, 10, 26, 22), p = g.attributes.position as THREE.BufferAttribute; g.rotateZ(-Math.PI / 2);
     for (let i = 0; i < p.count; i++) { const x = p.getX(i), k = x / 0.7, y = p.getY(i), z = p.getZ(i), up = Math.max(0, y / 0.17), w = 1.22 - 0.5 * clamp((k + 1) / 2) ** 1.3, tuft = (Math.abs(((k * 3.2 + 9) % 1) - 0.5) * 2) ** 1.4; p.setXYZ(i, (x * 1.06 + up * tuft * bush * 0.05) * s, y * w + (0.13 - 0.2 * (k - 0.12) ** 2) + up * (tuft - 0.4) * 0.085 * bush * w, z * w * 0.82); }
     if (s < 0) { const ix = g.index!; for (let i = 0; i < ix.count; i += 3) { const a = ix.getX(i); ix.setX(i, ix.getX(i + 1)); ix.setX(i + 1, a); } } g.computeVertexNormals(); return g;
   }),
-  ball: (r = 1) => cached(`s${r}`, () => Object.assign(new THREE.SphereGeometry(r, 36, 26), { userData: { round: true } })),
+  /** Beads and glints are a few pixels across, so they don't need as many sides as a head does. */
+  ball: (r = 1) => cached(`s${r}`, () => Object.assign(new THREE.SphereGeometry(r, r <= 0.06 ? 20 : r <= 0.12 ? 28 : 36, r <= 0.06 ? 14 : r <= 0.12 ? 20 : 26), { userData: { round: true } })),
   dome: (r = 1) => cached(`d${r}`, () => new THREE.SphereGeometry(r, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2)),
   tube: (rt = 1, rb = rt, h = 1, seg = 24) => cached(`c${rt},${rb},${h},${seg}`, () => new THREE.CylinderGeometry(rt, rb, h, seg)),
   cone: (r = 1, h = 1, seg = 20) => cached(`k${r},${h},${seg}`, () => new THREE.ConeGeometry(r, h, seg)),
@@ -210,7 +225,7 @@ const dk = new Map<string, THREE.MeshBasicMaterial>();
 export function flat(color: string, opacity = 1) {
   const k = color + opacity;
   let m = dk.get(k);
-  if (!m) { m = new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity }); dk.set(k, m); }
+  if (!m) { m = new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity }); dk.set(k, m); kept.add(m); }
   return m;
 }
 
@@ -224,9 +239,9 @@ export function label(text: string, o: LabelOpt = {}): Label {
   const cv = document.createElement('canvas'); cv.width = Math.ceil(w * px); cv.height = Math.ceil(h * px);
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: o.bg !== null })) as unknown as Label;
-  let opt = o;
+  litter.add(tex).add(mesh.geometry).add(mesh.material as THREE.Material); let opt = o, said = '\0';
   mesh.set = (t, next) => {
-    opt = { ...opt, ...next }; if (fresh.length < 9) fresh.push(mesh);
+    const was = said + JSON.stringify(opt); opt = { ...opt, ...next }; said = t; if (was === t + JSON.stringify(opt)) return; if (fresh.length < 9) fresh.push(mesh);
     const c = cv.getContext('2d')!; c.clearRect(0, 0, cv.width, cv.height);
     const bg = opt.bg === undefined ? '#fffbe8' : opt.bg;
     if (bg) { c.fillStyle = bg; c.fillRect(0, 0, cv.width, cv.height); }
