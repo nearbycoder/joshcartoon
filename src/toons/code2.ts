@@ -320,7 +320,7 @@ const bug: Toon = {
   id: 'load-bearing', title: 'Load-Bearing', series: 'Agents Gone Wild', news: N.oldbug,
   blurb: 'Live from the safest building on Earth. Something in the wall just coughed.',
   vo: {
-    b1: `brick|booming, live on television|Live from the safest building on Earth! Nobody has ever gotten in!`,
+    b1: `brick|booming, live on television|We're coming to you from the safest building on Earth! Nobody has ever gotten in!`,
     r1: `robo|polite|The wall is coughing.`,
     g1: `gus|elderly, peeved|Do you mind? I've lived here since nineteen ninety-nine.`,
     b2: `brick|aghast|Twenty-seven years! And nobody noticed?`,

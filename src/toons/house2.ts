@@ -327,7 +327,7 @@ const dance: Toon = {
     f0: `unit|monotone, thrilled|That was the off switch. You have hit it twice. That is encore.`,
     f1: `vinny|nasal, blocked|It's on my nose. The dumpling's on my nose. It's pork.`,
     f2: `glenda|flat|You just threw a dumpling at the wall. That's a dollar fifty.`,
-    e0: `unit|monotone, moved|You are too kind. I will now take my bow.`,
+    e0: `unit|monotone, moved|You are too kind. Please hold your applause.`,
     e1: `unit|monotone, slowing down, dreamy|The plug. Is not. Where I keep. The dance.`,
     x: `glenda|dead inside, reading a bill|So that's one birthday, forty-one plates, and a table.`,
     v3: `vinny|small, guilty, from under a pot|It's not my birthday. I just wanted the free dumpling.`,

@@ -396,7 +396,7 @@ const pencil: Toon = {
     y0: `pam|squinting, tilting her head|Is this a word, or did you kill a spider?`,
     p4: `pam|brightly|Wonderful! Now just type it up.`,
     e0: `timmy|small, deadpan|It's broken. It was like that.`,
-    e1: `pam|flying away, fading, proud|A plus!`,
+    e1: `pam|flying away, fading, proud|It's an A plus!`,
   },
   async play(t) {
     t.scenery({ wall: '#7fc4c9', pattern: 'panels', floor: '#b8683e' }); t.music('lounge'); const bd = t.add(label('ESSAY:\nMY DOG', { w: 4, h: 1.7, bg: '#2f6b4c', fg: WHT, border: '#b8703a', font: 'fat' }), 0.6, 3.45, -3.2);

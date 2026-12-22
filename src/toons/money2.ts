@@ -72,7 +72,7 @@ const nothing: Toon = {
     z1: `zane|reverent whisper|This is it. Two years of work. Please don't breathe near it.`,
     m1: `gal|flat, unimpressed mover|There's nothing in there.`,
     z2: `zane|deeply moved|Thank you. That means a lot.`,
-    v1: `vinny|gasping, ravenous|It's so clean! Nobody's ever used it! Polish it! I wanna see my face in it!`,
+    v1: `vinny|gasping, ravenous|It's so clean! Nobody's ever used it! Buff it up! I wanna see my face in it!`,
     v2: `vinny|drooling|Ooh, that's good nothing. You can't get that in Ohio.`,
     v3: `vinny|sudden suspicion|Hold on. There's something in it.`,
     m2: `gal|dry|It's a spoon.`,
