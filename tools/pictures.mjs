@@ -1,4 +1,4 @@
-// Cutouts of the cast (public/faces) and the reels that play when you hover a card (media/strips).   node tools/pictures.mjs [faces] [strips]
+// Cutouts of the cast (public/faces) and the reels that play when you hover a card (media/strips).   node tools/pictures.mjs [faces] [strips]   (ONLY=id,id for some of the reels)
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
@@ -12,7 +12,7 @@ if (all || want.includes('faces')) {
   for (const [who, mood] of Object.entries(CAST)) await magick(['png:-', '-resize', '520x520', '-quality', '84', `public/faces/${who}.webp`], bytes(await p.evaluate(([w, m]) => window.lab.face(w, m, 1040), [who, mood]))); await p.close(); console.log('faces done');
 }
 if (all || want.includes('strips')) {
-  mkdirSync('media/strips', { recursive: true }); const first = await open(), jobs = await first.evaluate(() => window.lab.ids); await first.close(); let n = 0;
+  mkdirSync('media/strips', { recursive: true }); const first = await open(), jobs = (await first.evaluate(() => window.lab.ids)).filter(i => !process.env.ONLY || process.env.ONLY.split(',').includes(i)); await first.close(); let n = 0;
   await Promise.all(Array.from({ length: 10 }, async () => { const p = await open(); for (let id; (id = jobs.shift());) { const r = await p.evaluate(i => window.lab.sim(i, 3, 1.5), id), s = r.shots.slice(1, -1), pick = Array.from({ length: 8 }, (_, i) => s[Math.floor((i + 0.5) / 8 * s.length)]); await p.evaluate(async urls => { const c = document.createElement('canvas'); c.width = 400 * 8; c.height = 225; const x = c.getContext('2d'); for (let i = 0; i < 8; i++) { const m = new Image(); m.src = urls[i]; await m.decode(); x.drawImage(m, i * 400, 0, 400, 225); } window.strip = c.toDataURL('image/webp', 0.72); }, pick.map(k => k.url)).then(async () => { const u = await p.evaluate(() => window.strip); (await import('node:fs')).writeFileSync(`media/strips/${id}.webp`, bytes(u)); n++; }); } })); console.log(n, 'strips done');
 }
 await browser.close(); await server.close(); process.exit(0);
