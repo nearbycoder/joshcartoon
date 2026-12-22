@@ -40,10 +40,12 @@ t.gib(g);
 await t.end('He’s an outdoor bot now.');
 ```
 
+Things you can ask of the audience: `pick`, `tap`, `mash`, `hold`, `dial`, `type`, `timing`, `drag`, `fling`, `steer`, `rub`, `crank`, `switches`, `repeat` and `beat`.
+
 - **`src/toons/`**: the cartoons, by shelf. `news.ts` has the true story behind each one.
 - **`src/engine/`**: `stage.ts` runs the show, `director.ts` cuts the camera to whoever's talking, `actors.ts` is the cast, `sets.ts` builds the rooms, `ink.ts` is the cel shading and the ink line, `post.ts` is the lens (depth of field, bloom, grain), `sfx.ts` synthesizes every sound effect and tune.
 - **`src/lobby.ts`**: the kitchen. **`src/eggs.ts`**: spoilers.
-- **`tools/voice/`**: about 1,270 lines of dialogue, recorded on one desktop. See below.
+- **`tools/voice/`**: about 2,750 lines of dialogue, recorded on one desktop. See below.
 
 ### The voices
 
@@ -51,7 +53,7 @@ Every character starts as a written description in `cast.json` and one approved 
 
 1. **Perform.** [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) VoiceDesign plays most of the cast. It acts better than anything else we tried, but it forgets what a character sounds like between lines, so every line gets several takes. [VoxCPM2](https://github.com/OpenBMB/VoxCPM) plays the five who need an accent or an age it can't do: Clump, Senator Mossback, Grandma Dot, the judge and the bear. Both are Apache-2.0.
 2. **Check.** Whisper checks the words, CAM++ checks that the take still sounds like that character's audition, and the closest take wins.
-3. **Listen.** An audio model then sat through the first 80 minutes and complained. Takes it hated are in `banned.json`, and they never come back.
+3. **Listen.** An audio model then sat through the recordings and complained. Takes it hated are in `banned.json`, and they never come back.
 4. **One actor per part.** `same.py` puts every winning take through [Seed-VC](https://github.com/Plachtaa/seed-vc), which keeps the performance and swaps the throat for that character's one approved voice. Hank in cartoon 3 is the same Hank as in cartoon 190. Six of them (the bear, the judge, Grandma Dot, Timmy, Senator Mossback and Vinny) were already the same person every time, so they're left alone. (Seed-VC is GPL-3.0. It's a tool we run, none of it is in this repo.)
 5. **Mix.** `mix.py` cuts dead air, softens harsh shouts, adds the phones and megaphones, and packs one mp3 per cartoon.
 

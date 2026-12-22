@@ -24,6 +24,6 @@ m = patient(lambda: VoxCPM.from_pretrained("openbmb/VoxCPM2", load_denoiser=Fals
 for c, k in enumerate(jobs, 1):
     l = J[k]; how = ", ".join(x for x in (l["how"], accent.get(l["voice"])) if x); torch.manual_seed(int(k[:8], 16) % 2**31 + 7919 * a.take)
     # later takes lean harder on the direction
-    w = patient(lambda: m.generate(text=f"({how}){l['text']}", reference_wav_path=f"{here}/refs/{l['voice']}.wav", cfg_value=[2.0, 2.5, 1.7, 3.0][a.take % 4], inference_timesteps=10))
+    w = patient(lambda: m.generate(text=f"({how}){l['text']}", reference_wav_path=f"{here}/refs/{l['voice']}.flac", cfg_value=[2.0, 2.5, 1.7, 3.0][a.take % 4], inference_timesteps=10))
     tmp = f"{a.out}/{k}.{a.take}.{i}.tmp"; sf.write(tmp, w, sr, format="WAV"); os.replace(tmp, f"{a.out}/{k}.{a.take}.wav"); said += len(w) / sr
     if c % 20 == 0 or c == len(jobs): print(f"shard {i} take {a.take}: {c}/{len(jobs)}  {said:.0f}s of talk in {time.time() - t:.0f}s", flush=True)
