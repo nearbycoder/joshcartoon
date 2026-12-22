@@ -54,7 +54,8 @@ const LIT = /* glsl */`
     if (uTex > 4.5 && uTex < 6.5) { vec3 R = (vec4(reflect(-V, N), 0.0) * viewMatrix).xyz; float sky = smoothstep(-.12, .75, R.y), hor = smoothstep(.16, .0, abs(R.y + .04)); vec2 w = (R.xy / max(R.z + 1.0, .2) - vec2(-.42, .5)) * vec2(1.0, .9); float pane = step(abs(w.x), .15) * step(abs(w.y), .15) * step(.014, abs(w.x)) * step(.014, abs(w.y));
       col = mix(col, col * mix(vec3(.74, .72, .86), vec3(1.16, 1.18, 1.24), sky), .55) + base * uRim * fr * fr * .22 - hor * base * .07 * fr; col += pane * (uTex > 5.5 ? .2 : .42) * mix(.4, 1.0, lit); }
     vec3 pd = uPop.xyz - vWorldP; float pl = length(pd); col += (base * .8 + .08) * uPopC * uPop.w * smoothstep(-.1, .3, dot(wN, pd / max(pl, .01))) / (1.0 + pl * pl * .16);
-    if (uGlass > .5) { col = mix(col, vec3(1.0), .45); gl_FragColor.a = diffuseColor.a * (.42 + 1.5 * fr * fr) + smoothstep(.965, .985, hd) * .6; }
+    if (uGlass > .5) { col = mix(col, vec3(1.0), .45); gl_FragColor.a = diffuseColor.a * (.42 + 1.5 * fr * fr) + smoothstep(.965, .985, hd) * .6;
+      vec2 b = N.xy - vec2(-.44, .5); float arc = smoothstep(.1, .06, abs(length(N.xy) - .74)) * smoothstep(.52, .3, length(b)); gl_FragColor.a += arc * .55; }
     gl_FragColor.rgb = col * mix(vec3(.2, .2, .34), vec3(1.0), uDim) + totalEmissiveRadiance; }
 `;
 
@@ -87,6 +88,11 @@ export function toon(color: string, o: Look = {}) {
   }
   return m;
 }
+
+/** Just the outline of a glass ball. Opaque, so the lens knows it's there. */
+const RIM = new THREE.ShaderMaterial({ uniforms: { uC: { value: new THREE.Color(INK) }, uT: boil }, vertexShader: 'varying vec3 n, v, q; void main(){ vec4 p = modelViewMatrix * vec4(position, 1.0); n = normalMatrix * normal; v = -p.xyz; q = position; gl_Position = projectionMatrix * p; }', fragmentShader: `uniform vec3 uC; uniform float uT; varying vec3 n, v, q; void main(){ if (dot(normalize(n), normalize(v)) > .19 + sin(dot(q, vec3(3.1, 4.7, 2.3)) + uT * 2.4) * .03) discard; gl_FragColor = vec4(uC, 1.0);
+#include <colorspace_fragment>
+}` });
 
 const hulls = new Map<number, THREE.ShaderMaterial>();
 function hull(w: number) {
@@ -144,10 +150,18 @@ export const G = {
     for (let i = 0; i < p.count; i++) { d.fromBufferAttribute(p, i).normalize(); let R = 0.62; for (const l of lobes) { const b = d.dot(l.c), h = l.r * l.r - l.c.lengthSq() + b * b; if (h > 0) R = Math.max(R, b + Math.sqrt(h)); } p.setXYZ(i, d.x * R, d.y * R, d.z * R); }
     g.computeVertexNormals(); return g;
   }),
-  ball: (r = 1) => cached(`s${r}`, () => new THREE.SphereGeometry(r, 36, 26)),
+  /** An eyebrow: fat by the nose, thin at the temple, a bit of a hedge along the top. s: which side of the face. */
+  brow: (s = 1, bush = 1) => cached(`brow${s},${bush}`, () => {
+    const g = new THREE.CapsuleGeometry(0.17, 1.05, 10, 26, 22), p = g.attributes.position as THREE.BufferAttribute; g.rotateZ(-Math.PI / 2);
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i), k = x / 0.7, y = p.getY(i), z = p.getZ(i), up = Math.max(0, y / 0.17), w = 1.22 - 0.5 * clamp((k + 1) / 2) ** 1.3, tuft = (Math.abs(((k * 3.2 + 9) % 1) - 0.5) * 2) ** 1.4; p.setXYZ(i, (x * 1.06 + up * tuft * bush * 0.05) * s, y * w + (0.13 - 0.2 * (k - 0.12) ** 2) + up * (tuft - 0.4) * 0.085 * bush * w, z * w * 0.82); }
+    if (s < 0) { const ix = g.index!; for (let i = 0; i < ix.count; i += 3) { const a = ix.getX(i); ix.setX(i, ix.getX(i + 1)); ix.setX(i + 1, a); } } g.computeVertexNormals(); return g;
+  }),
+  ball: (r = 1) => cached(`s${r}`, () => Object.assign(new THREE.SphereGeometry(r, 36, 26), { userData: { round: true } })),
   dome: (r = 1) => cached(`d${r}`, () => new THREE.SphereGeometry(r, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2)),
   tube: (rt = 1, rb = rt, h = 1, seg = 24) => cached(`c${rt},${rb},${h},${seg}`, () => new THREE.CylinderGeometry(rt, rb, h, seg)),
   cone: (r = 1, h = 1, seg = 20) => cached(`k${r},${h},${seg}`, () => new THREE.ConeGeometry(r, h, seg)),
+  /** One tier of a fir tree: n droopy points round the hem. */
+  skirt: (r = 1, h = 1, n = 10) => cached(`skirt${r},${h},${n}`, () => { const q = [[0, h], [0.1, h * 0.9], [0.34, h * 0.56], [0.7, h * 0.2], [1, 0], [0.94, -h * 0.05], [0.5, h * 0.05], [0, h * 0.08]].reverse().map(p => new THREE.Vector2(p[0] * r, p[1])), g = new THREE.LatheGeometry(new THREE.SplineCurve(q).getPoints(34).map(v => (v.x = Math.max(0, v.x), v)), n * 8), p = g.attributes.position as THREE.BufferAttribute; for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i), R = Math.hypot(x, z) / r, a = Math.atan2(z, x), w = Math.abs(Math.sin((a * n) / 2)) ** 0.7, k = R * R; p.setXYZ(i, x * (1 - k * 0.2 * w), p.getY(i) + k * (w - 0.6) * h * 0.2, z * (1 - k * 0.2 * w)); } g.computeVertexNormals(); return g; }),
   ring: (r = 1, t = 0.2, arc = Math.PI * 2) => cached(`t${r},${t},${arc}`, () => new THREE.TorusGeometry(r, t, 10, 32, arc)),
   pill: (r = 0.2, l = 1) => cached(`p${r},${l}`, () => new THREE.CapsuleGeometry(r, l, 8, 20)),
   /** The same, with the corners rubbed off. */
@@ -171,6 +185,8 @@ export function dress<T extends THREE.Object3D>(root: T, w: Record<string, Stuff
 /** A cel-shaded mesh with its ink line. line: 0 turns the outline off. */
 export function M(geo: THREE.BufferGeometry, color: string, o: Opt = {}) {
   if (!o.tex && !o.glow && o.opacity === undefined && USUAL[color]) { let t = USUAL[color]; if (t === 'wood') { if (!geo.boundingBox) geo.computeBoundingBox(); const b = geo.boundingBox!; if (b.max.y - b.min.y > (b.max.x - b.min.x) * 1.2) t = 'post'; } o = { ...o, tex: t }; }
+  // a solid ink hull inside clear glass just looks like dirty glass, so round glass inks its own edge
+  const bubble = o.opacity !== undefined && o.opacity <= 0.45 && o.gloss !== 0 && o.line !== 0 && geo.type === 'SphereGeometry' && geo.userData.round;
   const m = new THREE.Mesh(geo, toon(color, { ...(o.opacity !== undefined ? { opacity: o.opacity } : {}), ...(o.glow ? { glow: o.glow } : {}), ...(o.gloss !== undefined ? { gloss: o.gloss } : {}), ...(o.paint !== undefined ? { paint: o.paint } : {}), ...(o.tex ? { tex: o.tex } : {}) }));
   if (o.at) m.position.set(...o.at);
   if (o.rot) m.rotation.set(...o.rot);
@@ -179,7 +195,8 @@ export function M(geo: THREE.BufferGeometry, color: string, o: Opt = {}) {
   if (!geo.boundingSphere) geo.computeBoundingSphere();
   // noses, glasses and buttons don't cast: on a cel-shaded face it just looks like dirt
   m.castShadow = o.opacity === undefined && geo.boundingSphere!.radius * Math.max(m.scale.x, m.scale.y, m.scale.z) > 0.42; m.receiveShadow = o.opacity === undefined;
-  if (o.line !== 0) {
+  if (bubble) { const e = new THREE.Mesh(geo, RIM); e.userData.ink = true; m.add(e); }
+  if (o.line !== 0 && !bubble) {
     weld(geo);
     const h = new THREE.Mesh(geo, hull(o.line ?? 0.0085));
     h.userData.ink = true;

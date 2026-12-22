@@ -86,7 +86,7 @@ export class Actor extends THREE.Group {
       if (o.lid) { lid = grp(M(G.dome(r * 1.15), o.lid, { line: 0.0055, gloss: 0.1 })); low = grp(M(G.dome(r * 1.13), o.lid, { line: 0.004, gloss: 0.1 })); lid.rotation.order = low.rotation.order = 'ZXY'; g.add(lid, low); }
       this.eyes.push({ g, pupil: p, lid, low, x, s });
       if (o.brow !== null) {
-        const b = M(G.pill(r * 0.17, r * 1.05), o.brow ?? INK, { line: 0.0045, ...(o.led ? { glow: 0.7 } : {}) }); const h = grp(b); b.rotation.z = Math.PI / 2; b.scale.set(1.1, 1, 0.75); h.position.set(s * gap, r * 1.3, r * 0.5); h.userData.s = s || 1; f.add(h); this.brows.push(h); this.browY = o.browY ?? r * 1.3;
+        const b = o.led ? M(G.pill(r * 0.17, r * 1.05), o.brow ?? INK, { line: 0.0045, glow: 0.7 }) : M(G.brow(s || 1), o.brow ?? INK, { line: 0.0045, tex: 'fur', gloss: 0 }); const h = grp(b); if (o.led) { b.rotation.z = Math.PI / 2; b.scale.set(1.1, 1, 0.75); } else b.scale.setScalar(r * 1.06); h.position.set(s * gap, r * 1.3, r * 0.5); h.userData.s = s || 1; f.add(h); this.brows.push(h); this.browY = o.browY ?? r * 1.3;
       }
       if (o.lash) for (const a of [-0.5, 0, 0.5]) { const l = new THREE.Mesh(G.box(0.03, r * 0.44, 0.03, 0.01), flat(INK)); l.position.set(Math.sin(a + s * 0.45) * r * 1.15, Math.cos(a + s * 0.45) * r * 1.15, r * 0.3); l.rotation.z = -a - s * 0.45; g.add(l); }
       p.userData.r = r;
@@ -325,6 +325,8 @@ export function unit(color = '#d9dee6', trim = '#ff7a1f', led = '#ffd23e') {
 }
 
 const shiftDark = (c: string) => '#' + new THREE.Color(c).multiplyScalar(0.45).getHexString();
+/** Brows a shade under the hair, so they still read when they climb up into it. */
+const darker = (c: string) => '#' + new THREE.Color(c).multiplyScalar(0.42).getHexString();
 export interface Who { voice?: string; tint?: string; skin?: string; hair?: string; cut?: 'bald' | 'mop' | 'bun' | 'part' | 'spike' | 'pony' | 'helmet' | 'wig' | 'santa' | 'hard' | 'cap' | 'ring' | 'long' | 'none'; shirt?: string; pants?: string; tie?: string; coat?: string; glasses?: string; shades?: boolean; beard?: string; fat?: number; tall?: number; jaw?: number; nose?: string; teeth?: FaceOpt['teeth']; lash?: boolean; kid?: boolean; stache?: string; hood?: boolean; brow?: string }
 /** Everyone with skin. */
 export function human(w: Who = {}) {
@@ -361,7 +363,7 @@ export function human(w: Who = {}) {
   if (w.stache) for (const s of [-1, 1]) h.add(M(G.ball(0.2), w.stache, { at: [s * 0.2, 0.5, 0.78], scale: [1.4, 0.6, 0.6], rot: [0, 0, s * -0.3], line: 0.006 }));
   if (w.glasses) { for (const s of [-1, 1]) h.add(M(G.ring(0.27, 0.045), w.glasses, { at: [s * 0.29, 0.98, 0.84], line: 0.004 })); h.add(M(G.box(0.12, 0.05, 0.05, 0.02), w.glasses, { at: [0, 1, 0.88], line: 0 })); }
   arms(a, 1.56, 0.44 * fat, top, 0.66, 0.13, sk, b, w.cut === 'santa' ? '#fffdf5' : w.coat ? sh : undefined);
-  a.face({ at: [0, 0.97, 0.6], r: 0.25, gap: 0.27, lid: sk, brow: w.brow ?? (w.cut === 'santa' || w.cut === 'wig' ? '#f4f1e6' : w.cut === 'hard' || w.cut === 'cap' || w.cut === 'none' ? '#4b2e1e' : hair), mouthY: w.beard ? -0.72 : -0.6, mouthW: 0.74 * (w.jaw ? 1.15 : 1), mouthZ: w.beard ? 0.2 : w.jaw ? 0.02 : 0.13, teeth: w.teeth ?? 'row', lash: w.lash }, h);
+  a.face({ at: [0, 0.97, 0.6], r: 0.25, gap: 0.27, lid: sk, brow: w.brow ?? (w.cut === 'santa' || w.cut === 'wig' ? '#f4f1e6' : w.cut === 'hard' || w.cut === 'cap' || w.cut === 'none' ? '#4b2e1e' : darker(hair)), mouthY: w.beard ? -0.72 : -0.6, mouthW: 0.74 * (w.jaw ? 1.15 : 1), mouthZ: w.beard ? 0.2 : w.jaw ? 0.02 : 0.13, teeth: w.teeth ?? 'row', lash: w.lash }, h);
   if (w.shades) h.add(M(G.box(1.24, 0.36, 0.14, 0.1), '#17131f', { at: [0, 0.98, 0.86] }), M(G.box(0.34, 0.07, 0.02, 0.01), '#8fb6ff', { at: [-0.34, 1.04, 0.94], rot: [0, 0, 0.4], line: 0 }));
   h.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && m.geometry !== G.ball(0.8)) m.castShadow = false; });
   dress(a, { ...(w.beard ? { [w.beard]: 'fur' } : {}), [pants]: 'cloth', [sh]: 'cloth', [top]: 'cloth', [w.tie ?? '-']: 'cloth', [hair]: w.cut === 'cap' ? 'cloth' : 'fur', [sk]: 'skin', [w.nose ?? sk]: 'skin', '#2a2230': 'shell', '#ffc928': 'shell', '#f4f1e6': 'fur', '#fffdf5': 'fur', '#17131f': 'shell' }); if (w.kid) { a.scale.setScalar(0.68); h.scale.setScalar(1.2); }

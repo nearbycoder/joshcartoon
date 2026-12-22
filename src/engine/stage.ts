@@ -77,7 +77,7 @@ export class Stage {
   destroy() {
     this.dead = true; cancelAnimationFrame(this.raf); this.ro?.disconnect(); this.off.forEach(f => f()); this.talk?.s?.stop(); this.motors.forEach(m => m.stop()); music(null);
     this.clearDeck(); this.hot.forEach(f => f()); this.el.over.replaceChildren(); this.el.caption.textContent = ''; this.el.hud.textContent = '';
-    this.trash(this.scene);
+    this.trash(this.scene); if (this.set?.fore) this.trash(this.set.fore);
   }
   /** Pull the wide shot back just enough that nobody standing on stage is cut off by the frame. */
   private reframe(dt: number) {
@@ -106,7 +106,7 @@ export class Stage {
     for (const a of this.actors) { if (a === sp) { let best: Actor | null = null, d = 99; for (const b of this.actors) if (b !== a && !b.dead && b.visible) { const q = Math.abs(b.position.x - a.position.x) + (b === this.prevTalker ? -3 : 0); if (q < d) { d = q; best = b; } } a.attend = best ? (best.parts.face ?? best).getWorldPosition(a.attend ?? new THREE.Vector3()) : null; } else a.attend = this.ear && this.earOf !== a && !this.earOf?.dead ? (a.attend ?? new THREE.Vector3()).copy(this.ear) : null; }
   }
   private ear: THREE.Vector3 | null = null; private earOf: Actor | null = null; private prevTalker: Actor | null = null;
-  draw() { const l = this.lens; l.time = this.now; renderer(); post!.render(this.scene, this.cam, l); this.paintGoo(); }
+  draw() { const l = this.lens; const f = this.set?.fore; f?.ride(this.cam, this.now, 0.016, this.cut.wide && this.pos.z > 11.5 && l.iris > 0.98, this.cut.close); l.time = this.now; const r = renderer(); post!.render(this.scene, this.cam, l); if (f?.visible) { r.autoClear = false; r.render(f, this.cam); r.autoClear = true; } this.paintGoo(); }
 
   // ---- time ----
   until(f: () => boolean) { return new Promise<void>(go => this.waits.push({ until: f, go })); }
@@ -125,7 +125,7 @@ export class Stage {
   add<T extends THREE.Object3D>(o: T, x?: number, y = 0, z = 0): T { if (x !== undefined) o.position.set(x, y, z); if (o instanceof Actor && !this.actors.includes(o)) this.actors.push(o); this.scene.add(o); return o; }
   gone(o: THREE.Object3D) { o.removeFromParent(); this.actors = this.actors.filter(a => a !== o); }
   text(s: string, x: number, y: number, z: number, o?: LabelOpt): Label { return this.add(label(s, o), x, y, z); }
-  scenery(o: Scenery) { this.deep = o.pattern === 'stars' ? 60 : o.pattern === 'racks' ? 5 : 3; this.trash(this.set3d); this.set3d.clear(); this.set = build(o, this.toon.id); this.set3d.add(this.set.g); this.lens.wet = this.set.wet; this.set.tick(0, this.now); this.scene.background = new THREE.Color(o.wall ?? '#8fd0c4'); return this; }
+  scenery(o: Scenery) { this.deep = o.pattern === 'stars' ? 60 : o.pattern === 'racks' ? 5 : 3; this.trash(this.set3d); this.set3d.clear(); if (this.set?.fore) this.trash(this.set.fore); this.set = build(o, this.toon.id); this.set3d.add(this.set.g); this.lens.wet = this.set.wet; this.set.tick(0, this.now); this.scene.background = new THREE.Color(o.wall ?? '#8fd0c4'); return this; }
   private trash(root: THREE.Object3D) { root.traverse(o => { const m = o as THREE.Mesh; if (m.geometry && !m.geometry.userData.shared && !(o as THREE.Sprite).isSprite) m.geometry.dispose(); const mt = m.material as THREE.MeshBasicMaterial; if (mt?.map) { mt.map.dispose(); mt.dispose(); } }); }
   camTo(x: number, y: number, z: number, lx = x, ly = y - 0.5, dur = 0.7, lz = 0) { this.cut.home(Math.min(dur, 0.3)); const p = this.pos.clone(), l = this.look.clone(); return this.run2(dur || 0.001, k => { this.pos.set(lerp(p.x, x, k), lerp(p.y, y, k), lerp(p.z, z, k)); this.look.set(lerp(l.x, lx, k), lerp(l.y, ly, k), lerp(l.z, lz, k)); }); }
   wide(dur = 0.6) { return this.camTo(0, 2.7, 13.4, 0, 2, dur); }

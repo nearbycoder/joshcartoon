@@ -4,7 +4,7 @@ import { G, INK, LIGHT, M, clamp, flat, grp, label, lerp, toon } from './ink';
 
 export type Pattern = 'plain' | 'tiles' | 'stripes' | 'rays' | 'dots' | 'city' | 'hills' | 'racks' | 'stars' | 'panels' | 'snow' | 'brick' | 'curtain';
 export interface Scenery { wall?: string; wall2?: string; floor?: string; pattern?: Pattern; night?: boolean; bare?: boolean }
-export interface Set3 { g: THREE.Group; wet: number; tick(dt: number, now: number): void }
+export interface Set3 { g: THREE.Group; wet: number; fore: Fore | null; tick(dt: number, now: number): void }
 
 const C = (c: string) => new THREE.Color(c), hsl = (c: string) => { const o = { h: 0, s: 0, l: 0 }; C(c).getHSL(o, THREE.SRGBColorSpace); return o; };
 const shift = (c: string, l: number, s = 0, h = 0) => { const o = hsl(c); return '#' + new THREE.Color().setHSL((o.h + h + 1) % 1, clamp(o.s + s), clamp(o.l + l), THREE.SRGBColorSpace).getHexString(); };
@@ -58,7 +58,15 @@ const WALL = -5.5;
 type Ctx = { g: THREE.Group; r: () => number; o: Required<Scenery>; ticks: ((dt: number, now: number) => void)[] };
 
 function motes({ g, r, ticks, o }: Ctx, n = 46) { const s = specks(n, [15, 6.5, 8], 0.075, o.night ? '#9fc4ff' : '#fff1c4', 0.5, r); g.add(s.m); ticks.push((dt, t) => { for (let i = 0; i < n; i++) { s.p[i * 3] += Math.sin(t * 0.4 + s.v[i * 3]) * dt * 0.16; s.p[i * 3 + 1] += (Math.cos(t * 0.3 + s.v[i * 3 + 2]) * 0.12 + 0.03) * dt; if (s.p[i * 3 + 1] > 6.5) s.p[i * 3 + 1] = 0; } s.dirty(); }); }
-function shafts({ g, o }: Ctx, x: number, c = '#fff0c0') { const t = paint(128, 256, k => { const a = k.createLinearGradient(0, 0, 0, 256); a.addColorStop(0, 'rgba(255,255,255,.55)'); a.addColorStop(1, 'rgba(255,255,255,0)'); k.fillStyle = a; k.beginPath(); k.moveTo(42, 0); k.lineTo(86, 0); k.lineTo(128, 256); k.lineTo(0, 256); k.fill(); }); const m = new THREE.MeshBasicMaterial({ map: t, color: c, transparent: true, opacity: o.night ? 0.12 : 0.2, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }); for (const k of [0, 1.3]) { const p = plane(2.6, 8.4, m, x + k * Math.sign(-x || 1) * 1.4 + Math.sign(-x || 1) * 1.6, 2.7, -3.6 - k * 0.3); p.rotation.z = Math.sign(-x || 1) * 0.42; g.add(p); } }
+let beam: HTMLCanvasElement | null = null;
+/** One bar of light: soft down both sides, fading in at the glass and out before the floor. */
+const beamCv = () => { if (beam) return beam; beam = document.createElement('canvas'); beam.width = 64; beam.height = 128; const c = beam.getContext('2d')!, d = c.createImageData(64, 128); for (let y = 0; y < 128; y++) for (let x = 0; x < 64; x++) { const v = y / 127, w = 0.2 + v * 0.28, e = clamp((w - Math.abs(x / 63 - 0.5)) / (0.05 + v * 0.13)); d.data.set([255, 255, 255, 255 * e * e * (3 - 2 * e) * clamp(v / 0.16) * (1 - v) ** 0.8], (y * 64 + x) * 4); } c.putImageData(d, 0, 0); return beam; };
+function shafts({ g, o, ticks }: Ctx, x: number, c = '#fff0c0') {
+  const t = new THREE.CanvasTexture(beamCv()), s = Math.sign(-x || 1), m = new THREE.MeshBasicMaterial({ map: t, color: c, transparent: true, opacity: o.night ? 0.13 : 0.24, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }); for (const k of [0, 1.3]) { const p = plane(2.7, 7.6, m, x + k * s * 1.2 + s * 1.5, 2.6, -3.6 - k * 0.3); p.rotation.z = s * 0.42; g.add(p); }
+  // and where it lands: four panes, slid across the boards
+  const f = paint(256, 256, k => { k.shadowColor = '#fff'; k.shadowBlur = 9; k.shadowOffsetX = 600; k.fillStyle = '#fff'; for (const a of [0, 1]) for (const b of [0, 1]) k.fillRect(-600 + 34 + a * 98, 34 + b * 98, 88, 88); }), q = new THREE.PlaneGeometry(1, 1), v = q.attributes.position; [[0, 0], [2.3, 0], [2.0, 3], [4.6, 3]].forEach(([X, Z], i) => v.setXYZ(i, x + s * (X - 0.6), 0.014, -3.6 + Z)); if (s < 0) { const u = q.attributes.uv; for (let i = 0; i < 4; i++) u.setX(i, 1 - u.getX(i)); }
+  const pm = new THREE.MeshBasicMaterial({ map: f, color: c, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }), pool = new THREE.Mesh(q, pm); pool.frustumCulled = false; g.add(pool); ticks.push((_, n) => { pm.opacity = (o.night ? 0.14 : 0.3) * (0.92 + Math.sin(n * 0.5) * 0.08) * LIGHT.dim.value; });
+}
 
 function frame(w: number, h: number, art: (c: CanvasRenderingContext2D, w: number, h: number) => void, wood = '#8a5a34') { const t = paint(256, Math.round((256 * h) / w), c => art(c, 256, Math.round((256 * h) / w))), f = grp(M(G.box(w + 0.24, h + 0.24, 0.14, 0.05), wood, { line: 0.006 }), M(G.box(w + 0.08, h + 0.08, 0.16, 0.02), '#fff6df', { line: 0 })); f.add(plane(w, h, toon('#ffffff', { map: t, gloss: 0, paint: 0 }), 0, 0, 0.1)); return still(f); }
 const ART: ((c: CanvasRenderingContext2D, w: number, h: number) => void)[] = [
@@ -107,6 +115,8 @@ function ridge(c: Ctx, z: number, y: number, amp: number, col: string, line = 0.
   const e = new THREE.Shape(); top.forEach((v, i) => (i ? e.lineTo(v.x, v.y + line) : e.moveTo(v.x, v.y + line))); [...top].reverse().forEach(v => e.lineTo(v.x, v.y - line * 0.4)); const l = new THREE.Mesh(new THREE.ShapeGeometry(e), flat(INK)); l.position.z = z + 0.01; c.g.add(l); return f;
 }
 function outside(c: Ctx) {
+  // nobody has ever seen a blue tree
+  { const { o } = c, h = hsl(o.wall2).h, day = !o.night && hsl(o.wall).l >= 0.4; if (day && o.pattern === 'hills' && FLOOR(o) === 'grass' && (h < 0.17 || h > 0.45)) o.wall2 = shift(o.floor, -0.05, 0.03, 0.02); }
   const { g, r, o, ticks } = c, n = o.night || hsl(o.wall).l < 0.4, snow = o.pattern === 'snow', far = mix(o.wall, '#ffffff', n ? 0.08 : 0.28); sky(c, shift(o.wall, n ? -0.1 : -0.12, 0.12), mix(o.wall, n ? '#7a6bb8' : '#fff6da', n ? 0.3 : 0.6));
   const sun = grp(M(G.ball(1.5), n ? '#fff8dc' : '#fff0a8', { scale: [1, 1, 0.1], glow: n ? 0.5 : 0.9, line: 0 })); const H = halo(n ? '#bcd0ff' : '#ffe9a0', n ? 11 : 15, n ? 0.4 : 0.6); H.position.z = -0.5; sun.add(H); sun.position.set((r() > 0.5 ? 1 : -1) * (6 + r() * 4), 8.4, -31); g.add(still(sun));
   for (let i = 0; i < 5; i++) { const k = cloud(r, n ? '#5b6296' : '#ffffff'); k.scale.setScalar(0.8 + r() * 0.8); k.position.set(-17 + i * 8 + r() * 3, 6.6 + r() * 3.6, -22 - r() * 6); const v = 0.12 + r() * 0.16; ticks.push(dt => { k.position.x += v * dt; if (k.position.x > 22) k.position.x = -22; }); g.add(k); }
@@ -147,6 +157,27 @@ function burst(c: Ctx) {
   g.add(plane(40, 20, m, 0, 5, WALL)); ticks.push((_, t) => { m.uniforms.t.value = t; }); g.add(M(G.box(40, 0.2, 0.3, 0.04), shift(o.floor, 0.06), { at: [0, 0.1, WALL + 0.16], line: 0.006 })); for (let i = 0; i < 9; i++) { const s = M(G.slab(Array.from({ length: 10 }, (_, k) => { const a = 1.571 + k * 0.6283, R = k % 2 ? 0.13 : 0.3; return [Math.cos(a) * R, Math.sin(a) * R]; }), 0.06), i % 2 ? '#fff6d0' : shift(o.wall, 0.12), { line: 0.005 }), x = -8.5 + i * 2.1, y = 4.6 + ((i * 37) % 23) / 10; s.position.set(x, y, WALL + 0.4); ticks.push((_, t) => { s.position.y = y + Math.sin(t * 0.9 + i) * 0.14; s.rotation.z = Math.sin(t * 0.7 + i * 2) * 0.3; }); g.add(still(s)); } motes(c, 30);
 }
 
+/** Something out of focus between us and the stage. It rides with the camera, so it's only ever a dark shape in the corner. */
+export class Fore extends THREE.Group {
+  private bits: { m: THREE.Mesh; sx: number; sy: number; w: number; h: number; sway: number; p: number }[] = []; private on = 1;
+  piece(sx: number, sy: number, w: number, h: number, sway: number, opacity: number, f: (c: CanvasRenderingContext2D) => void, blur = 16) {
+    const t = paint(512, Math.round((512 * h) / w), c => { c.shadowBlur = blur; c.shadowOffsetX = 2000; c.translate(-2000, 0); f(c); }), m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity, depthTest: false, depthWrite: false })); m.renderOrder = 50; m.frustumCulled = false; m.userData.o = opacity; this.bits.push({ m, sx, sy, w, h, sway, p: this.bits.length * 1.7 }); this.add(m); return this;
+  }
+  /** Units are half the height of the frame. */
+  ride(cam: THREE.PerspectiveCamera, now: number, dt: number, wide: boolean, hard: boolean) {
+    this.on = clamp(this.on + (wide ? dt * 3 : hard ? -1 : -dt * 9)); this.visible = this.on > 0.01; if (!this.visible) return; this.position.copy(cam.position); this.quaternion.copy(cam.quaternion); const D = 2, H = Math.tan((cam.fov * Math.PI) / 360) * D, W = H * cam.aspect;
+    for (const b of this.bits) { const s = Math.sin(now * 0.8 + b.p) * b.sway; b.m.scale.set(b.w * H, b.h * H, 1); b.m.position.set(b.sx * (W - (b.w * H) / 2) - cam.position.x * 0.05 * H, b.sy * (H - (b.h * H) / 2) + (b.sway < 0 ? Math.abs(s) * H : 0), -D); b.m.rotation.z = b.sway > 0 ? s : 0; (b.m.material as THREE.MeshBasicMaterial).opacity = b.m.userData.o * this.on; const k = 0.35 + 0.65 * LIGHT.dim.value; (b.m.material as THREE.MeshBasicMaterial).color.setScalar(k); }
+  }
+}
+function foreground(c: Ctx): Fore | null {
+  const { o, r } = c, F = new Fore(), k = FLOOR(o), P = o.pattern, n = o.night, s = r() > 0.5 ? 1 : -1, blade = (x: CanvasRenderingContext2D, X: number, Y: number, l: number, a: number, w: number, col: string) => { x.shadowColor = x.fillStyle = col; const tx = X + Math.sin(a) * l, ty = Y - Math.cos(a) * l, nx = Math.cos(a) * w, ny = Math.sin(a) * w, mx = X + Math.sin(a * 0.5) * l * 0.55, my = Y - Math.cos(a * 0.5) * l * 0.55; x.beginPath(); x.moveTo(X - nx * 0.5, Y); x.quadraticCurveTo(mx - nx, my - ny, tx, ty); x.quadraticCurveTo(mx + nx, my + ny, X + nx * 0.5, Y); x.fill(); };
+  if (P === 'curtain') { for (let i = 0; i < 9; i++) { const q = i / 8 * 2 - 1, col = shift('#241226', r() * 0.03), w = 0.5 + r() * 0.08; F.piece(q * 1.06, -1.2 + r() * 0.06, w, w * 1.15, -0.012 - r() * 0.012, 0.93, x => { x.shadowColor = x.fillStyle = col; x.beginPath(); x.ellipse(256, 270, 128, 150, 0, 0, 7); x.fill(); const t = r(); if (t < 0.3) for (const e of [-1, 1]) { x.beginPath(); x.arc(256 + e * 96, 140, 52, 0, 7); x.fill(); } else if (t < 0.5) { x.beginPath(); x.arc(256, 96, 52, 0, 7); x.fill(); } else if (t < 0.65) x.fillRect(170, 50, 172, 120); x.beginPath(); x.ellipse(256, 610, 230, 190, 0, 0, 7); x.fill(); }, 12); } return F; }
+  if (P === 'hills' && k === 'grass') { const d = shift(o.floor, n ? -0.12 : -0.2, 0.05); for (const q of [-1, 1]) F.piece(q, -1.12, 0.95, 0.52, 0.018, 0.9, x => { for (let i = 0; i < 26; i++) { const u = r(), X = q < 0 ? u * u * 440 + 10 : 502 - u * u * 440; blade(x, X, 300, (90 + r() * 150) * (1 - u * 0.5), (r() - 0.5) * 0.9, 11 + r() * 8, shift(d, (r() - 0.5) * 0.08)); } }); return F; }
+  if (P === 'racks') { F.piece(s, 1.06, 0.9, 0.62, 0.012, 0.92, x => { for (let i = 0; i < 6; i++) { const col = ['#141a34', '#1d1030', '#0f2a3a'][i % 3], X = s > 0 ? 470 - i * 62 : 42 + i * 62; x.strokeStyle = x.shadowColor = col; x.lineWidth = 20 + r() * 10; x.beginPath(); x.moveTo(X, -20); x.quadraticCurveTo(X - s * (40 + r() * 80), 190 + r() * 120, s > 0 ? 540 : -30, 150 + r() * 130); x.stroke(); } }); return F; }
+  if (P === 'stripes' || P === 'dots' || P === 'panels' || (P === 'plain' && !o.bare)) { if (r() > 0.72) return null; const d = shift('#2f6b4c', n ? -0.14 : -0.09, 0, (r() - 0.5) * 0.06); F.piece(s, -1.1, 0.78, 0.86, 0.016, 0.92, x => { for (let i = 0; i < 9; i++) { const a = -1.15 + i * 0.29; blade(x, s > 0 ? 400 : 112, 600, 270 + r() * 170, a, 34 + r() * 16, shift(d, (r() - 0.5) * 0.09)); } }, 18); return F; }
+  return null;
+}
+
 export function build(opt: Scenery, seed: string): Set3 {
   const wall = opt.wall ?? '#8fd0c4', o: Required<Scenery> = { wall, wall2: opt.wall2 ?? shift(wall, -0.07, 0.02), floor: opt.floor ?? '#d9a066', pattern: opt.pattern ?? 'plain', night: opt.night ?? false, bare: opt.bare ?? false }, g = new THREE.Group(), c: Ctx = { g, r: dice(seed + wall + o.pattern), o, ticks: [] };
   const P = o.pattern, out = P === 'hills' || P === 'snow' || P === 'city' || P === 'stars', dark = o.night || P === 'stars' || P === 'racks' || (out && hsl(wall).l < 0.4), blank = P === 'plain' && wall.toLowerCase() === o.floor.toLowerCase();
@@ -158,5 +189,5 @@ export function build(opt: Scenery, seed: string): Set3 {
     if (P !== 'snow') { const pool = plane(17, 9, new THREE.MeshBasicMaterial({ map: soft().clone(), color: dark ? '#6f86d8' : '#ffe9b8', transparent: true, opacity: dark ? 0.2 : 0.17, blending: THREE.AdditiveBlending, depthWrite: false }), 0, 0.009, 0.8); pool.rotation.x = -Math.PI / 2; g.add(pool); }
   }
   const wet = blank ? 0.22 : P === 'curtain' ? 0.6 : P === 'stars' ? 0.22 : { grid: 0.7, water: 0.75, check: 0.5, wood: 0.4, slab: o.night ? 0.55 : 0.16, carpet: 0, grass: 0, snow: 0 }[FLOOR(o) as string] ?? 0;
-  void lerp; return { g, wet, tick(dt, now) { for (const f of c.ticks) f(dt, now); } };
+  void lerp; const fore = blank || o.bare ? null : foreground(c); return { g, wet, fore, tick(dt, now) { for (const f of c.ticks) f(dt, now); } };
 }

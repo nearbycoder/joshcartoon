@@ -22,6 +22,9 @@ export class Director {
   private queue: { at: number; f: () => void }[] = []; private kick = 0; private kv = 0; private p = new THREE.Vector3(); private l = new THREE.Vector3(); private f = FOV; private lines = 0; private leanTo = new THREE.Vector3(); private lean = new THREE.Vector3(); private zoom = 0; private talker: Actor | null = null; private hushed = 0;
   constructor(private s: Host, private calm: boolean) {}
   /** The cartoon parked the camera somewhere tight on purpose. Leave it. */
+  /** Nobody's asked for anything closer than the whole stage. */
+  get close() { return !!this.shot; }
+  get wide() { return !this.shot && !this.manual && !this.s.noFit; }
   private get manual() { return this.s.pos.distanceTo(this.s.look) < 9.6; }
   /** Something is moving that everyone should see. */
   action(dur = 0.4, o?: THREE.Object3D) { if (o && this.shot && o === this.shot.who) return; this.busyTill = Math.max(this.busyTill, this.s.now + Math.min(dur, 3)); if (this.shot && !(o instanceof THREE.Camera)) this.home(0); }
