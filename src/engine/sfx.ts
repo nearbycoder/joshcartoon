@@ -84,6 +84,9 @@ const S: Record<string, () => void> = {
 export type Sfx = keyof typeof S | string;
 export function sfx(name: Sfx) { if (ac && ac.state === 'running') S[name]?.(); }
 
+/** One bright note, by midi number. */
+export function blip(m: number) { if (!ac || ac.state !== 'running') return; const f = 440 * 2 ** ((m - 69) / 12); tone('triangle', f, f, { v: 0.45, d: 0.3 }); tone('square', f * 2, f * 2, { v: 0.07, d: 0.12 }); }
+
 /** A motor you can throttle: blenders, microwaves, engines, servers. */
 export function motor(base = 90) {
   if (!ac || ac.state !== 'running') return { set(_: number) {}, stop() {} };

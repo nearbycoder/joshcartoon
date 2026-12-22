@@ -5,7 +5,7 @@ import { mods } from './mods';
 import { Director } from './director';
 import { Post, lens } from './post';
 import { Scenery, Set3, build } from './sets';
-import { Pack, mime, music, motor, sfx, speak } from './sfx';
+import { Pack, blip, mime, music, motor, sfx, speak } from './sfx';
 
 export interface Toon {
   id: string; title: string; series: Series; blurb: string;
@@ -40,7 +40,7 @@ function blob(i: number) { if (blobs[i]) return blobs[i]; const s = new THREE.Sh
 export class Stage {
   scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(28, 16 / 9, 0.1, 120);
   now = 0; dead = false; paused = false; auto = false; snapped = false; ended = false; seed = 1; noFit = false; onPoke?: (a: Actor) => void; onEnd?: (line: string, score?: string) => void;
-  pointer = { x: 0, y: 0, down: false, inside: false };
+  pointer = { x: 0, y: 0, u: 0.5, v: 0.5, moved: 0, down: false, inside: false };
   lens = lens(); actors: Actor[] = []; said: { key: string; at: number; dur: number; cue: number }[] = [];
   private waits: Wait[] = []; private ticks = new Set<(dt: number) => void>(); look = new THREE.Vector3(0, 2, 0); pos = new THREE.Vector3(0, 2.7, 13.4); private quake = 0; private boilT = 0;
   private bits: { m: THREE.Object3D; v: THREE.Vector3; w: THREE.Vector3; life: number; r: number; goo?: string; fade?: boolean; g: number }[] = [];
@@ -62,7 +62,7 @@ export class Stage {
     this.off.push(() => { el.host.removeEventListener('pointermove', move); el.host.removeEventListener('pointerdown', dn); removeEventListener('pointerup', up); });
     this.dim(1); this.cut = new Director(this, calm); this.lens.iris = 0; this.clearDeck(); el.caption.textContent = ''; el.hud.textContent = ''; el.over.replaceChildren(); this.scenery({});
   }
-  private aim(u: number, v: number) { const p = new THREE.Vector3(u * 2 - 1, 1 - v * 2, 0.5).unproject(this.cam).sub(this.cam.position).normalize(), d = -this.cam.position.z / p.z; this.pointer.x = this.cam.position.x + p.x * d; this.pointer.y = this.cam.position.y + p.y * d; }
+  private aim(u: number, v: number) { this.pointer.u = u; this.pointer.v = v; this.pointer.moved++; const p = new THREE.Vector3(u * 2 - 1, 1 - v * 2, 0.5).unproject(this.cam).sub(this.cam.position).normalize(), d = -this.cam.position.z / p.z; this.pointer.x = this.cam.position.x + p.x * d; this.pointer.y = this.cam.position.y + p.y * d; }
 
   /** Somebody clicked the talent. */
   private jab(e: PointerEvent, b: DOMRect) {
@@ -278,6 +278,88 @@ export class Stage {
     let nb = this.now + 0.4; place(); const clean = () => bs.forEach(b => b.remove()); this.hot.push(clean);
     const off = this.every(() => { place(); if (this.auto && this.now > nb && hits < need) { nb = this.now + 0.3; const live = bs.map((b, i) => i).filter(i => bs[i].isConnected && bs[i].style.display !== 'none'); if (live.length) go(live[this.bot(live.length)]); } });
     await this.until(() => hits >= need || this.now > end || !!o.stop?.()); off(); clean(); this.clearDeck(); return need > 1 ? hits : lastHit;
+  }
+
+  // ---- hands on: things you do on the stage itself. Every one of them also works from the deck, by keyboard.
+  /** Where the pointer is, on the sheet of glass z units in front of the back wall. */
+  private at(z: number) { const p = new THREE.Vector3(this.pointer.u * 2 - 1, 1 - this.pointer.v * 2, 0.5).unproject(this.cam).sub(this.cam.position).normalize(), d = (z - this.cam.position.z) / p.z; return this.cam.position.clone().addScaledVector(p, d); }
+  /** While you're holding something, a finger shouldn't scroll the page. */
+  private grip() { const s = this.el.host.style; s.touchAction = 'none'; return () => { s.touchAction = ''; }; }
+  private spotOf(o: THREE.Object3D | V3) { return Array.isArray(o) ? new THREE.Vector3(...o) : o.getWorldPosition(new THREE.Vector3()); }
+  /** Pin a round thing over a place on stage, and keep it there. */
+  private pin(cls: string, name: string, where: () => THREE.Vector3, r: number, real = true) {
+    const b = document.createElement(real ? 'button' : 'div'); b.className = 'hot ' + cls; if (real) { (b as HTMLButtonElement).type = 'button'; b.setAttribute('aria-label', name); } else { b.setAttribute('aria-hidden', 'true'); const s = document.createElement('span'); s.textContent = name; b.append(s); } this.el.over.append(b);
+    const place = () => { const W = this.el.host.clientWidth, H = this.el.host.clientHeight, v = where(), d = v.distanceTo(this.cam.position), z = Math.max(34, (r / d) * H * 4); v.project(this.cam); b.style.transform = `translate(${((v.x + 1) / 2) * W}px,${((1 - v.y) / 2) * H}px) translate(-50%,-50%)`; b.style.width = b.style.height = z + 'px'; };
+    place(); const off = this.every(place), clean = () => b.remove(); this.hot.push(clean); return { b, off: () => { off(); clean(); } };
+  }
+  /** Drag something to one of a few places. It springs back if you miss. Resolves with which one. o must be standing directly on the stage. */
+  async drag(o: THREE.Object3D, spots: { o: THREE.Object3D | V3; t: string; r?: number; dy?: number; c?: string }[], prompt: string, opt: { name?: string; r?: number; dy?: number; over?: (i: number) => void } = {}): Promise<number> {
+    this.clearDeck(prompt); this.wake(); this.el.deck.classList.add('choice'); const home = o.position.clone(), dy = opt.dy ?? 0.6, free = this.grip(); let held = false, got = -1, busy = false, was = -1; const off = new THREE.Vector3();
+    const target = (i: number) => { const v = this.spotOf(spots[i].o); v.y += spots[i].dy ?? 0; return v; }, near = () => { const p = o.position.clone(); p.y += dy; let b = -1, m = 1e9; spots.forEach((s, i) => { const v = target(i), d = Math.hypot(v.x - p.x, v.y - p.y); if (d < (s.r ?? 1.3) && d < m) { m = d; b = i; } }); return b; };
+    const pins = spots.map((s, i) => this.pin('spot', s.t, () => target(i), (s.r ?? 1.3) * 0.8, false)), h = this.pin('grab', opt.name ?? 'Drag this', () => o.getWorldPosition(new THREE.Vector3()).add(V.set(0, dy, 0)), opt.r ?? 0.8);
+    const send = (i: number) => { if (busy || got >= 0) return; busy = true; const v = target(i), p = o.position.clone(); sfx('whoosh'); void this.run2(0.35, k => { o.position.set(lerp(p.x, v.x, k), lerp(p.y, v.y - dy, k) + Math.sin(k * 3.14) * 0.6, lerp(p.z, Math.max(v.z, home.z), k)); }).then(() => { got = i; }); };
+    h.b.onpointerdown = e => { if (busy) return; e.preventDefault(); h.b.setPointerCapture(e.pointerId); held = true; sfx('click'); h.b.classList.add('held'); off.copy(o.position).sub(this.at(home.z)); };
+    const up = () => { if (!held) return; held = false; h.b.classList.remove('held'); const i = near(); if (i >= 0) { sfx('pop'); got = i; } else { sfx('boing'); busy = true; const p = o.position.clone(); void this.run2(0.3, k => o.position.lerpVectors(p, home, k), 'back').then(() => { busy = false; }); } }; addEventListener('pointerup', up); addEventListener('pointercancel', up);
+    spots.forEach((s, i) => { const b = this.btn({ t: s.t, c: s.c }); b.onclick = () => { sfx('click'); send(i); }; this.el.deck.append(b); });
+    const run = this.every(() => { if (held) { const p = this.at(home.z).add(off); o.position.x = lerp(o.position.x, p.x, 0.6); o.position.y = lerp(o.position.y, Math.max(0, p.y), 0.6); } const i = near(); if (i !== was) { was = i; pins.forEach((p, j) => p.b.classList.toggle('on', j === i)); if (held) opt.over?.(i); } }); const s0 = this.now + 0.4;
+    if (this.auto) { await this.until(() => this.now > s0); send(this.bot(spots.length)); } await this.until(() => got >= 0); run(); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); h.off(); pins.forEach(p => p.off()); free(); this.clearDeck(); return got;
+  }
+  /** Pull it back, let it go. Resolves with which target it hit, or -1. Whatever you threw stays where it landed. */
+  async fling(o: THREE.Object3D, targets: { o: THREE.Object3D | V3; t: string; r?: number; dy?: number }[], prompt: string, opt: { name?: string; text?: string; r?: number; dy?: number; g?: number; spin?: number } = {}): Promise<number> {
+    this.clearDeck(prompt); this.wake(); const home = o.position.clone(), g = opt.g ?? 13, dy = opt.dy ?? 0.3, free = this.grip(), vel = new THREE.Vector3(); let held = false, gone = false, charge = 0, press = false, hit = -2;
+    const target = (i: number) => { const v = this.spotOf(targets[i].o); v.y += targets[i].dy ?? 0; return v; }, lob = (i: number, T = 0.95) => { const d = target(i).sub(home); d.y -= dy; return new THREE.Vector3(d.x / T, (d.y + 0.5 * g * T * T) / T, d.z / T); };
+    const dots = Array.from({ length: 11 }, (_, i) => { const m = new THREE.Mesh(G.ball(0.075 - i * 0.004), flat('#ffffff')); m.visible = false; this.scene.add(m); return m; }), h = this.pin('grab', opt.name ?? 'Pull back and let go', () => o.getWorldPosition(new THREE.Vector3()).add(V.set(0, dy, 0)), opt.r ?? 0.75);
+    const b = this.btn({ t: opt.text ?? 'Hold to throw' }, 'big'), m = document.createElement('i'); m.className = 'meter'; this.el.deck.classList.add('mash'); this.el.deck.append(b, m); b.onpointerdown = () => { press = true; sfx('click'); }; b.onkeydown = e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) press = true; };
+    const go = (v: THREE.Vector3) => { if (gone) return; gone = true; vel.copy(v); sfx('whoosh'); h.off(); free(); dots.forEach(d => this.scene.remove(d)); this.cut.action(1.2); };
+    h.b.onpointerdown = e => { e.preventDefault(); h.b.setPointerCapture(e.pointerId); held = true; sfx('click'); h.b.classList.add('held'); };
+    const up = () => { if (held) { held = false; h.b.classList.remove('held'); if (vel.length() > 2.5) go(vel.clone()); else o.position.copy(home); } if (press) { press = false; go(lob(0).multiplyScalar(0.62 + charge * 0.55)); } }; addEventListener('pointerup', up); b.onkeyup = up;
+    const run = this.every(dt => {
+      if (!gone) { if (held) { const p = this.at(home.z).sub(home); p.y -= dy; p.z = 0; if (p.length() > 2.4) p.setLength(2.4); o.position.copy(home).add(p); vel.copy(p).multiplyScalar(-6.2); const z = targets.length ? lob(0).z : 0; vel.z = z; } if (press) charge = (charge + dt * 0.95) % 1.0001; m.style.setProperty('--v', String(charge)); const a = held ? vel : press ? lob(0).multiplyScalar(0.62 + charge * 0.55) : null; dots.forEach((d, i) => { const t = (i + 1) * 0.085; d.visible = !!a && a.length() > 2.5; if (a) d.position.set(home.x + a.x * t, home.y + dy + a.y * t - 0.5 * g * t * t, home.z + a.z * t); }); return; }
+      if (hit > -2) return; vel.y -= g * dt; o.position.addScaledVector(vel, dt); o.rotation.z -= dt * (opt.spin ?? 7) * Math.sign(vel.x || 1); const p = o.position.clone(); p.y += dy; targets.forEach((t, i) => { const v = target(i); if (hit === -2 && Math.hypot(v.x - p.x, v.y - p.y) < (t.r ?? 0.9)) hit = i; }); if (hit === -2 && (o.position.y < 0 && vel.y < 0 || Math.abs(o.position.x) > 9.5)) { o.position.y = Math.max(0, o.position.y); hit = -1; sfx('slap'); }
+    });
+    if (this.auto) { await this.wait(0.4); const i = this.bot(targets.length + 1); go(i < targets.length ? lob(i) : lob(0).multiplyScalar(0.55)); } await this.until(() => hit > -2); run(); removeEventListener('pointerup', up); this.clearDeck(); return hit;
+  }
+  /** Slide something left and right for a while: catch, dodge, balance. tick gets where it is and how long is left; return true to stop early. Resolves with the seconds survived. */
+  async steer(o: THREE.Object3D, secs: number, prompt: string, opt: { min?: number; max?: number; speed?: number; tick?: (x: number, left: number, dt: number) => boolean | void } = {}): Promise<number> {
+    this.clearDeck(prompt); this.wake(); const lo = opt.min ?? -5, hi = opt.max ?? 5, sp = opt.speed ?? 8, s = this.now, free = this.grip(); let L = false, R = false, want = o.position.x, seen = this.pointer.moved, over = false; const m = document.createElement('i'); m.className = 'meter';
+    const pad = (t: string, name: string, set: (on: boolean) => void) => { const b = this.btn(t); b.setAttribute('aria-label', name); b.onpointerdown = () => { set(true); sfx('click'); }; b.onpointerup = b.onpointerleave = b.onpointercancel = () => set(false); return b; }; this.el.deck.classList.add('steer'); this.el.deck.append(pad('◀', 'Left', v => { L = v; }), m, pad('▶', 'Right', v => { R = v; }));
+    const key = (e: KeyboardEvent) => { const on = e.type === 'keydown'; if (e.key === 'ArrowLeft') L = on; else if (e.key === 'ArrowRight') R = on; else return; e.preventDefault(); }; addEventListener('keydown', key); addEventListener('keyup', key); const done = () => { removeEventListener('keydown', key); removeEventListener('keyup', key); }; this.hot.push(done); const ph = this.bot(100) / 16;
+    const off = this.every(dt => { if (over) return; const d = (R ? 1 : 0) - (L ? 1 : 0); if (this.auto) want = lerp(lo, hi, (Math.sin((this.now - s) * 1.7 + ph) + 1) / 2); else if (d) { want = o.position.x + d * sp * 0.12; seen = this.pointer.moved; } else if (this.pointer.moved !== seen) { seen = this.pointer.moved; want = this.at(o.position.z).x; } else if (this.pointer.moved === 0) want = o.position.x;
+      const x = clamp(want, lo, hi), dx = clamp(x - o.position.x, -sp * 2.2 * dt, sp * 2.2 * dt); o.position.x += d ? d * sp * dt : dx; o.position.x = clamp(o.position.x, lo, hi); o.rotation.z = lerp(o.rotation.z, clamp(-dx / Math.max(dt, 0.001) * 0.012, -0.16, 0.16), 1 - Math.exp(-dt * 10)); const left = secs - (this.now - s); m.style.setProperty('--v', String(clamp(left / secs))); if (opt.tick?.(o.position.x, left, dt)) over = true; });
+    await this.until(() => over || this.now - s >= secs); const t = this.now - s; off(); done(); free(); o.rotation.z = 0; this.clearDeck(); return Math.min(secs, t);
+  }
+  /** Scratch it, polish it, wipe it. tick gets 0..1. */
+  async rub(o: THREE.Object3D, prompt: string, opt: { need?: number; r?: number; dy?: number; name?: string; text?: string; tick?: (k: number) => void } = {}) {
+    this.clearDeck(prompt); this.wake(); const need = opt.need ?? 16, free = this.grip(), last = new THREE.Vector3(), at = () => o.getWorldPosition(new THREE.Vector3()).add(V.set(0, opt.dy ?? 0, 0)); let v = 0, seen = -1, nz = 0, nb = 0; const h = this.pin('grab rub', opt.name ?? 'Rub this', at, opt.r ?? 1.3), b = this.btn(opt.text ?? 'Rub', 'big'), m = document.createElement('i'); m.className = 'meter'; this.el.deck.classList.add('mash'); this.el.deck.append(b, m);
+    const add = (n: number) => { v += n; nz += n; if (nz > 1.1) { nz = 0; sfx('type'); } }; b.onclick = () => add(need / 12); h.b.onclick = e => { if (!e.detail) add(need / 12); };
+    const off = this.every(() => { if (this.pointer.moved !== seen) { const c = at(), p = this.at(c.z); if (seen >= 0 && p.distanceTo(c) < (opt.r ?? 1.3) * 1.25) add(Math.min(1.2, p.distanceTo(last))); last.copy(p); seen = this.pointer.moved; } if (this.auto && this.now > nb) { nb = this.now + 0.09; add(need / 12); } const k = clamp(v / need); m.style.setProperty('--v', String(k)); opt.tick?.(k); });
+    await this.until(() => v >= need); off(); h.off(); free(); this.clearDeck();
+  }
+  /** A crank on the deck. Drag it round and round. tick gets turns so far and how fast it's going. Resolves with turns made. */
+  async crank(turns: number, prompt: string, opt: { time?: number; slip?: number; tick?: (turns: number, speed: number, dt: number) => void } = {}): Promise<number> {
+    this.clearDeck(prompt); this.wake(); let a = 0, dn = false, last = 0, sp = 0, clicks = 0, prev = 0; const k = document.createElement('button'), m = document.createElement('i'), end = opt.time ? this.now + opt.time : Infinity; k.type = 'button'; k.className = 'crank'; k.setAttribute('aria-label', 'Crank. Drag it round, or keep pressing it'); k.append(document.createElement('i')); m.className = 'meter'; this.el.deck.classList.add('cranking'); this.el.deck.append(k, m);
+    const ang = (e: PointerEvent) => { const b = k.getBoundingClientRect(); return Math.atan2(e.clientY - b.top - b.height / 2, e.clientX - b.left - b.width / 2); }; k.onpointerdown = e => { k.setPointerCapture(e.pointerId); dn = true; last = ang(e); sfx('click'); }; k.onpointerup = k.onpointercancel = () => { dn = false; }; k.onpointermove = e => { if (!dn) return; const n = ang(e); let d = n - last; if (d > Math.PI) d -= 6.2832; if (d < -Math.PI) d += 6.2832; last = n; a += Math.abs(d) / 6.2832; }; k.onclick = e => { if (!e.detail) a += 0.2; };
+    const off = this.every(dt => { if (this.auto) a += dt * 1.6; else if (opt.slip) a = Math.max(0, a - opt.slip * dt); sp = lerp(sp, Math.max(0, a - prev) / Math.max(dt, 0.001), 1 - Math.exp(-dt * 8)); prev = a; const c = Math.floor(a * 6); if (c > clicks) sfx('type'); clicks = c; k.style.setProperty('--a', a * 360 + 'deg'); m.style.setProperty('--v', String(clamp(a / turns))); opt.tick?.(a, sp, dt); });
+    await this.until(() => a >= turns || this.now > end); off(); this.clearDeck(); return Math.min(a, turns);
+  }
+  /** A bank of switches and a button. go can refuse. Resolves with which are on. */
+  async switches(names: string[], text: string, prompt: string, opt: { on?: boolean[]; tick?: (on: boolean[], i: number) => void; go?: (on: boolean[]) => boolean } = {}): Promise<boolean[]> {
+    this.clearDeck(prompt); this.wake(); let done = false; const on = names.map((_, i) => !!opt.on?.[i]), bs = names.map((t, i) => { const b = this.btn(t, 'switch'); b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(on[i])); b.onclick = () => { on[i] = !on[i]; b.setAttribute('aria-checked', String(on[i])); sfx('click'); sfx(on[i] ? 'beep' : 'drip'); opt.tick?.(on, i); }; return b; }), b = this.btn({ t: text, c: '#7dff6b' }, 'big'); this.el.deck.classList.add('switches'); this.el.deck.append(...bs, b); b.onclick = () => { if (!opt.go || opt.go(on)) { sfx('click'); done = true; } else sfx('buzz'); };
+    if (this.auto) for (let n = 0; n < 400 && !done; n++) { await this.wait(0.2); bs[this.bot(names.length)].click(); if (n > 1) b.click(); } await this.until(() => done); this.clearDeck(); return on;
+  }
+  /** Copy what it does. It shows you a run of buttons; press them back in order. Resolves with how many you got before you blew it. */
+  async repeat(keys: (Pick | string)[], len: number, prompt: string, opt: { speed?: number; watch?: string; tick?: (i: number, n: number, you: boolean) => void } = {}): Promise<number> {
+    this.clearDeck(opt.watch ?? 'Watch.'); this.asking = true; const seq = Array.from({ length: len }, (_, i) => (this.auto ? this.bot(keys.length) : Math.floor(rnd(keys.length))) || (i % keys.length)), gap = opt.speed ?? 0.42; this.el.deck.classList.add('choice', 'copy'); let n = 0, bad = false, live = false; const notes = [60, 64, 67, 72, 76, 79];
+    const bs = keys.map((k, i) => { const b = this.btn(k); b.onclick = () => { if (!live || bad) return; blip(notes[i % 6]); if (seq[n] === i) { opt.tick?.(i, n, true); n++; } else { bad = true; sfx('buzz'); } }; return b; }); this.el.deck.append(...bs); await this.wait(0.35);
+    for (let j = 0; j < len; j++) { bs[seq[j]].classList.add('on', 'lit'); blip(notes[seq[j] % 6]); opt.tick?.(seq[j], j, false); await this.wait(gap * 0.68); bs[seq[j]].classList.remove('on', 'lit'); await this.wait(gap * 0.32); }
+    live = true; this.ask(prompt); this.wake(); if (this.auto) while (n < len && !bad) { await this.wait(0.2); bs[this.bot(12) ? seq[n] : this.bot(keys.length)].click(); } await this.until(() => n >= len || bad); await this.wait(0.2); this.clearDeck(); return n;
+  }
+  /** Notes slide in from the right; hit the button as each one lands. beats are seconds. Resolves with the share you hit. */
+  async beat(text: string, beats: number[], prompt: string, opt: { c?: string; lead?: number; slack?: number; hit?: (i: number, good: boolean) => void } = {}): Promise<number> {
+    this.clearDeck(prompt); this.wake(); const lead = opt.lead ?? 1.3, slack = opt.slack ?? 0.17, s = this.now + lead * 0.7, b = this.btn({ t: text, c: opt.c }, 'big'), tr = document.createElement('div'), st: number[] = beats.map(() => 0); tr.className = 'track'; tr.setAttribute('aria-hidden', 'true'); const ns = beats.map(() => { const e = document.createElement('i'); tr.append(e); return e; }); this.el.deck.classList.add('mash'); this.el.deck.append(b, tr);
+    const mark = (i: number, good: boolean) => { st[i] = good ? 1 : -1; ns[i].className = good ? 'good' : 'bad'; opt.hit?.(i, good); }; b.onpointerdown = e => { e.preventDefault(); b.focus({ preventScroll: true }); press(); }; b.onclick = e => { if (!e.detail) press(); }; const press = () => { const t = this.now - s; let i = -1, d = slack * 1.8; beats.forEach((x, j) => { if (!st[j] && Math.abs(x - t) < d) { d = Math.abs(x - t); i = j; } }); if (i < 0) { sfx('type'); return; } mark(i, d <= slack); sfx(d <= slack ? 'pop' : 'slap'); };
+    const off = this.every(() => { const t = this.now - s; beats.forEach((x, i) => { const k = (x - t) / lead; ns[i].style.left = 14 + k * 86 + '%'; ns[i].style.visibility = k > 1.05 || k < -0.16 ? 'hidden' : ''; if (!st[i] && t > x + slack) mark(i, false); if (this.auto && !st[i] && t >= x && this.bot(5)) mark(i, true); }); });
+    await this.until(() => st.every(x => x !== 0)); await this.wait(0.35); off(); this.clearDeck(); return st.filter(x => x > 0).length / beats.length;
   }
   end(line: string, score?: string) { this.ended = true; const a = this.earOf && !this.earOf.dead && this.earOf.parent ? this.earOf : this.actors[0]; this.spot = a ? (a.parts.face ?? a).getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0, 2, 0); this.irisTo = 0.4; this.clearDeck(); this.cap(''); this.onEnd?.(line, score); return this.until(() => false); }
 }
