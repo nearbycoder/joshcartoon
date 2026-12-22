@@ -1,0 +1,283 @@
+import * as THREE from 'three';
+import { G, M, INK, LIGHT, aspect, boil, clamp, flat, label, lerp, rnd, toon, V3, any, Label, LabelOpt } from './ink';
+import { Actor } from './actors';
+import { mods } from './mods';
+import { Director } from './director';
+import { Post, lens } from './post';
+import { Scenery, Set3, build } from './sets';
+import { Pack, mime, music, motor, sfx, speak } from './sfx';
+
+export interface Toon {
+  id: string; title: string; series: Series; blurb: string;
+  /** The real story underneath the joke. */
+  news: readonly [headline: string, url?: string];
+  /** key: 'voice|delivery|caption' with an optional fourth field when it should be spoken differently */
+  vo: Record<string, string>;
+  play(t: Stage): Promise<void>;
+}
+export type Series = 'In a Blender' | "Press n' Prompt" | 'Agents Gone Wild' | 'Big Money' | 'Slop' | 'House of Tomorrow' | 'The Government' | 'Office Hours' | 'Showbiz';
+export interface Pick { t: string; c?: string }
+interface Wait { until: () => boolean; go: () => void }
+const VOICE_TINT: Record<string, string> = { narrator: '#ffffff', hank: '#ffb45e', gippy: '#58ffe0', clump: '#f3a283', vinny: '#c79bff', tort: '#b6e08c', unit: '#ffb067', dale: '#9cc8ff', zane: '#b9b0ff', larry: '#8be397', dot: '#ffa3d3', brick: '#ff9ea9', pam: '#ffc079', timmy: '#ffe07a', judge: '#d3b8ff', santa: '#ff9a9a', bear: '#ecb57a', guy: '#a9dcff', gal: '#ffc7dc', robo: '#9ff0c8', banana: '#ffe95e', frog: '#b5f07a' };
+const ease = { io: (k: number) => k * k * (3 - 2 * k), out: (k: number) => 1 - (1 - k) ** 3, in: (k: number) => k * k * k, back: (k: number) => 1 + 2.7 * (k - 1) ** 3 + 1.7 * (k - 1) ** 2, line: (k: number) => k };
+export type Ease = keyof typeof ease;
+const calm = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+export interface Els { host: HTMLElement; deck: HTMLElement; caption: HTMLElement; over: HTMLElement; hud: HTMLElement; goo: HTMLCanvasElement; prompt: HTMLElement }
+
+let gl: THREE.WebGLRenderer | null = null, post: Post | null = null;
+export function renderer() {
+  if (!gl) { gl = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' }); gl.shadowMap.enabled = true; post = new Post(gl); gl.shadowMap.type = THREE.PCFShadowMap; gl.domElement.setAttribute('aria-hidden', 'true'); }
+  return gl;
+}
+
+const UP = new THREE.Vector3(0, 1, 0), V = new THREE.Vector3();
+const spikes = (n: number, inner = 0.55) => Array.from({ length: n * 2 }, (_, i) => { const a = Math.PI / 2 + (i * Math.PI) / n, r = i % 2 ? inner : 1 - ((i * 7) % 5) * (n > 6 ? 0.07 : 0); return [Math.cos(a) * r, Math.sin(a) * r]; });
+const blobs: THREE.BufferGeometry[] = [];
+/** A puddle with some personality. */
+function blob(i: number) { if (blobs[i]) return blobs[i]; const s = new THREE.Shape(), p = [i * 1.7, i * 2.9 + 1, i * 0.8 + 2]; for (let k = 0; k <= 40; k++) { const a = (k / 40) * Math.PI * 2, r = 0.86 + Math.sin(a * 3 + p[0]) * 0.13 + Math.sin(a * 5 + p[1]) * 0.09 + Math.sin(a * 2 + p[2]) * 0.1; k ? s.lineTo(Math.cos(a) * r, Math.sin(a) * r) : s.moveTo(Math.cos(a) * r, Math.sin(a) * r); } const g = new THREE.ExtrudeGeometry(s, { depth: 0.008, bevelEnabled: true, bevelSize: 0.05, bevelThickness: 0.022, bevelSegments: 3 }); g.rotateX(-Math.PI / 2); g.userData.shared = true; return blobs[i] = g; }
+
+export class Stage {
+  scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(28, 16 / 9, 0.1, 120);
+  now = 0; dead = false; paused = false; auto = false; snapped = false; ended = false; seed = 1; noFit = false; onPoke?: (a: Actor) => void; onEnd?: (line: string, score?: string) => void;
+  pointer = { x: 0, y: 0, down: false, inside: false };
+  lens = lens(); actors: Actor[] = []; said: { key: string; at: number; dur: number; cue: number }[] = [];
+  private waits: Wait[] = []; private ticks = new Set<(dt: number) => void>(); look = new THREE.Vector3(0, 2, 0); pos = new THREE.Vector3(0, 2.7, 13.4); private quake = 0; private boilT = 0;
+  private bits: { m: THREE.Object3D; v: THREE.Vector3; w: THREE.Vector3; life: number; r: number; goo?: string; fade?: boolean; g: number }[] = [];
+  private set3d = new THREE.Group(); private set: Set3 | null = null; private key!: THREE.DirectionalLight; private talk: { a: Actor | null; s: ReturnType<typeof speak>; end: number } | null = null;
+  private motors: { stop(): void }[] = []; private drips: { x: number; y: number; r: number; v: number; c: string; len: number; born: number }[] = []; private gooDirty = false; private raf = 0; private last = 0; private wentAt = 0; private hot: (() => void)[] = [];
+  asking = false; deep = 3; cut!: Director; private frozen = 0; private sprites: { m: THREE.Object3D; t: number; dur: number; f: (k: number, dt: number) => void }[] = []; private irisTo = 1; private spot: THREE.Vector3 | null = null; private popV = 0;
+  private fit = 0; private fitTo = 0; private fitIn = 0;
+  private ro?: ResizeObserver; private off: (() => void)[] = [];
+  constructor(public toon: Toon, public el: Els, public pack: Pack) {
+    const r = renderer(); el.host.prepend(r.domElement);
+    this.scene.add(new THREE.HemisphereLight('#ffffff', '#c9b6d6', 1.9));
+    const k = this.key = new THREE.DirectionalLight('#fff4df', 2.3); k.position.set(-5, 10, 8); k.castShadow = true; k.shadow.mapSize.set(2048, 2048);
+    Object.assign(k.shadow.camera, { left: -10, right: 10, top: 9, bottom: -6, near: 1, far: 30 }); k.shadow.bias = -0.002; k.shadow.normalBias = 0.04; this.scene.add(k, this.set3d);
+    const fit = () => { const w = el.host.clientWidth || 960, h = el.host.clientHeight || 540; r.setPixelRatio(Math.min(devicePixelRatio, 2)); r.setSize(w, h, false); aspect.value = this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); el.goo.width = w; el.goo.height = h; this.gooDirty = true; };
+    fit(); this.ro = new ResizeObserver(fit); this.ro.observe(el.host);
+    const move = (e: PointerEvent) => { const b = el.host.getBoundingClientRect(); this.pointer.inside = true; this.aim((e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height); };
+    const dn = (e: PointerEvent) => { move(e); this.pointer.down = true; if (this.onPoke && !(e.target as HTMLElement).closest('button')) this.jab(e, el.host.getBoundingClientRect()); }, up = () => { this.pointer.down = false; };
+    el.host.addEventListener('pointermove', move); el.host.addEventListener('pointerdown', dn); addEventListener('pointerup', up);
+    this.off.push(() => { el.host.removeEventListener('pointermove', move); el.host.removeEventListener('pointerdown', dn); removeEventListener('pointerup', up); });
+    this.dim(1); this.cut = new Director(this, calm); this.lens.iris = 0; this.clearDeck(); el.caption.textContent = ''; el.hud.textContent = ''; el.over.replaceChildren(); this.scenery({});
+  }
+  private aim(u: number, v: number) { const p = new THREE.Vector3(u * 2 - 1, 1 - v * 2, 0.5).unproject(this.cam).sub(this.cam.position).normalize(), d = -this.cam.position.z / p.z; this.pointer.x = this.cam.position.x + p.x * d; this.pointer.y = this.cam.position.y + p.y * d; }
+
+  /** Somebody clicked the talent. */
+  private jab(e: PointerEvent, b: DOMRect) {
+    const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2), this.cam);
+    for (const hit of ray.intersectObjects(this.actors, true)) { let o: THREE.Object3D | null = hit.object; while (o && !(o instanceof Actor)) o = o.parent; if (o instanceof Actor && !o.dead) { this.squash(o); this.onPoke?.(o); return; } }
+  }
+  squash(a: Actor) { if (a.busy) return; a.busy = true; void this.tween(0.45, k => { const w = Math.sin(k * 15) * (1 - k) * 0.24; a.body.scale.set(1 + w, 1 - w, 1 + w); }, 'line').then(() => { a.busy = false; }); }
+
+  // ---- running ----
+  start() { this.last = performance.now(); const f = (n: number) => { if (this.dead) return; this.raf = requestAnimationFrame(f); const dt = Math.min(0.05, (n - this.last) / 1000); if (!this.paused) { this.step(dt); this.draw(); if (document.visibilityState === 'visible') post!.pace((n - this.last) / 1000); } this.last = n; }; this.raf = requestAnimationFrame(f); this.run(); }
+  run() { return this.toon.play(this).catch(e => { console.error(`[${this.toon.id}]`, e); if (this.auto) throw e; }); }
+  destroy() {
+    this.dead = true; cancelAnimationFrame(this.raf); this.ro?.disconnect(); this.off.forEach(f => f()); this.talk?.s?.stop(); this.motors.forEach(m => m.stop()); music(null);
+    this.clearDeck(); this.hot.forEach(f => f()); this.el.over.replaceChildren(); this.el.caption.textContent = ''; this.el.hud.textContent = '';
+    this.trash(this.scene);
+  }
+  /** Pull the wide shot back just enough that nobody standing on stage is cut off by the frame. */
+  private reframe(dt: number) {
+    this.fitIn -= dt; if (this.fitIn <= 0) {
+      this.fitIn = 0.2; let need = 0; const b = new THREE.Box3();
+      if (!this.noFit && this.pos.z > 12 && Math.abs(this.pos.x) < 0.6) for (const a of this.actors) { if (a.parent !== this.scene || Math.abs(a.position.x) > 6.9 || a.position.y > 6) continue; a.updateWorldMatrix(true, true); b.makeEmpty(); for (const c of a.body.children) if (!c.userData.ink) b.expandByObject(c); if (b.isEmpty()) continue; const x = Math.max(Math.abs(b.min.x), Math.abs(b.max.x)); if (x < 9) need = Math.max(need, (x + 0.15) / 0.4427 + a.position.z - this.pos.z); }
+      this.fitTo = clamp(need, 0, 3.8);
+    }
+    this.fit = this.now < 0.3 ? this.fitTo : lerp(this.fit, this.fitTo, 1 - Math.exp(-dt * 4));
+  }
+  step(dt: number) {
+    if (this.frozen > 0) { this.frozen -= dt; if (!this.talk) dt *= 0.06; }
+    this.now += dt; this.boilT += dt; if (this.boilT > 0.125) { this.boilT = 0; boil.value = Math.floor(rnd(1000)); }
+    if (this.talk) { const t = this.talk; if (this.now >= t.end) { if (t.a) t.a.amp = 0; this.talk = null; } else if (t.a) { const l = t.s?.level(); const amp = l ? l.amp : Math.abs(Math.sin(this.now * 13) * Math.sin(this.now * 5.3)); t.a.amp = lerp(t.a.amp, amp, 1 - Math.exp(-dt * 48)); t.a.wide = lerp(t.a.wide, l ? l.hiss : 0.5 + Math.sin(this.now * 7) * 0.45, 1 - Math.exp(-dt * 26)); } }
+    this.eyeline(); for (const a of this.actors) { a.onFx ??= (w, n) => this.acted(a, w, n); a.tick(dt); } this.effects(dt);
+    for (const f of [...this.ticks]) f(dt);
+    this.physics(dt); this.set?.tick(dt, this.now);
+    for (let i = this.waits.length - 1; i >= 0; i--) if (this.waits[i]?.until()) { const w = this.waits.splice(i, 1)[0]; w.go(); }
+    const q = calm ? 0 : this.quake; this.quake = Math.max(0, this.quake - dt * 2.2);
+    this.reframe(dt); this.cut.step(dt, this.fit, q); const L = this.lens; L.iris = this.noFit ? 1 : lerp(L.iris, this.irisTo, 1 - Math.exp(-dt * (this.irisTo < 1 ? 4.5 : 3.6))); if (this.irisTo === 1 && L.iris > 0.985) L.iris = 1; if (this.spot && this.irisTo < 1) { const v = this.spot.clone().project(this.cam); L.irisAt.lerp(new THREE.Vector2(clamp((v.x + 1) / 2, 0.2, 0.8), clamp((v.y + 1) / 2, 0.3, 0.7)), 0.12); }
+    LIGHT.pop.value.w = this.popV = Math.max(0, this.popV - dt * 9 * Math.max(0.4, this.popV));
+  }
+  /** Everyone looks at whoever is talking. Whoever is talking looks at somebody. */
+  private eyeline() {
+    const sp = this.talk?.a ?? null; if (sp) { const f = sp.parts.face ?? sp; this.ear = f.getWorldPosition(this.ear ?? new THREE.Vector3()); this.earOf = sp; }
+    for (const a of this.actors) { if (a === sp) { let best: Actor | null = null, d = 99; for (const b of this.actors) if (b !== a && !b.dead && b.visible) { const q = Math.abs(b.position.x - a.position.x) + (b === this.prevTalker ? -3 : 0); if (q < d) { d = q; best = b; } } a.attend = best ? (best.parts.face ?? best).getWorldPosition(a.attend ?? new THREE.Vector3()) : null; } else a.attend = this.ear && this.earOf !== a && !this.earOf?.dead ? (a.attend ?? new THREE.Vector3()).copy(this.ear) : null; }
+  }
+  private ear: THREE.Vector3 | null = null; private earOf: Actor | null = null; private prevTalker: Actor | null = null;
+  draw() { const l = this.lens; l.time = this.now; renderer(); post!.render(this.scene, this.cam, l); this.paintGoo(); }
+
+  // ---- time ----
+  until(f: () => boolean) { return new Promise<void>(go => this.waits.push({ until: f, go })); }
+  wait(s: number) { const e = this.now + s; return this.until(() => this.now >= e); }
+  every(f: (dt: number) => void) { this.ticks.add(f); return () => { this.ticks.delete(f); }; }
+  tween(dur: number, f: (k: number) => void, e: Ease = 'io') { this.cut.action(dur); return this.run2(dur, f, e); }
+  private run2(dur: number, f: (k: number) => void, e: Ease = 'io') { const s = this.now; f(0); const off = this.every(() => { const k = clamp((this.now - s) / dur); f(ease[e](k)); if (k >= 1) off(); }); return this.wait(dur); }
+  move(o: THREE.Object3D, to: Partial<{ x: number; y: number; z: number; rx: number; ry: number; rz: number; s: number }>, dur = 0.5, e: Ease = 'io') {
+    const p = o.position.clone(), r = o.rotation.clone(), s = o.scale.x;
+    if (dur > 0.05) this.cut.action(dur, o); return this.run2(dur, k => { o.position.set(lerp(p.x, to.x ?? p.x, k), lerp(p.y, to.y ?? p.y, k), lerp(p.z, to.z ?? p.z, k)); if (to.rx !== undefined) o.rotation.x = lerp(r.x, to.rx, k); if (to.ry !== undefined) o.rotation.y = lerp(r.y, to.ry, k); if (to.rz !== undefined) o.rotation.z = lerp(r.z, to.rz, k); if (to.s !== undefined) o.scale.setScalar(lerp(s, to.s, k)); }, e);
+  }
+  hop(o: THREE.Object3D, h = 0.8, dur = 0.42) { const y = o.position.y; this.cut.action(dur, o); if (o instanceof Actor) o.bump(0.45); return this.run2(dur, k => { o.position.y = y + Math.sin(k * Math.PI) * h; }, 'line'); }
+  async walk(a: Actor, x: number, speed = 3.2) { const x0 = a.position.x, d = Math.max(0.12, Math.abs(x - x0) / speed), y = a.position.y, face = x > x0 ? 0.95 : -0.95; this.cut.action(d, a); a.bump(0.18); void this.run2(Math.min(0.16, d / 3), k => { a.rotation.y = face * k; }); await this.run2(d, k => { a.position.x = lerp(x0, x, k < 0.12 ? k * k / 0.2256 : k > 0.88 ? 1 - (1 - k) ** 2 / 0.2256 : (k - 0.06) / 0.88); }, 'line'); a.position.set(x, y, a.position.z); a.bump(0.22); void this.run2(0.18, k => { a.rotation.y = face * (1 - k); }); }
+
+  // ---- staging ----
+  add<T extends THREE.Object3D>(o: T, x?: number, y = 0, z = 0): T { if (x !== undefined) o.position.set(x, y, z); if (o instanceof Actor && !this.actors.includes(o)) this.actors.push(o); this.scene.add(o); return o; }
+  gone(o: THREE.Object3D) { o.removeFromParent(); this.actors = this.actors.filter(a => a !== o); }
+  text(s: string, x: number, y: number, z: number, o?: LabelOpt): Label { return this.add(label(s, o), x, y, z); }
+  scenery(o: Scenery) { this.deep = o.pattern === 'stars' ? 60 : o.pattern === 'racks' ? 5 : 3; this.trash(this.set3d); this.set3d.clear(); this.set = build(o, this.toon.id); this.set3d.add(this.set.g); this.lens.wet = this.set.wet; this.set.tick(0, this.now); this.scene.background = new THREE.Color(o.wall ?? '#8fd0c4'); return this; }
+  private trash(root: THREE.Object3D) { root.traverse(o => { const m = o as THREE.Mesh; if (m.geometry && !m.geometry.userData.shared && !(o as THREE.Sprite).isSprite) m.geometry.dispose(); const mt = m.material as THREE.MeshBasicMaterial; if (mt?.map) { mt.map.dispose(); mt.dispose(); } }); }
+  camTo(x: number, y: number, z: number, lx = x, ly = y - 0.5, dur = 0.7, lz = 0) { this.cut.home(Math.min(dur, 0.3)); const p = this.pos.clone(), l = this.look.clone(); return this.run2(dur || 0.001, k => { this.pos.set(lerp(p.x, x, k), lerp(p.y, y, k), lerp(p.z, z, k)); this.look.set(lerp(l.x, lx, k), lerp(l.y, ly, k), lerp(l.z, lz, k)); }); }
+  wide(dur = 0.6) { return this.camTo(0, 2.7, 13.4, 0, 2, dur); }
+  close(a: THREE.Object3D, dur = 0.35, dist = 6.6) { const h = (a instanceof Actor ? a.tall * a.scale.y * 0.68 : 1.4); return this.camTo(a.position.x, a.position.y + h + 0.2, a.position.z + dist, a.position.x, a.position.y + h, dur, a.position.z); }
+  shake(n = 1) { this.quake = Math.max(this.quake, n); if (n >= 0.45) { this.cut.action(0.35); this.cut.punch(Math.min(1.2, n * 0.7)); } if (n >= 0.8 && !calm) this.frozen = 0.07; }
+  flash(color = '#fff', dur = 0.25) { if (calm) return; const d = document.createElement('div'); d.className = 'flash'; d.style.background = color; d.style.animationDuration = dur + 's'; this.el.over.append(d); setTimeout(() => d.remove(), dur * 1000 + 50); }
+  dim(k: number) { LIGHT.dim.value = k; }
+  snap() { this.snapped = true; }
+  /** For the thumbnail: back to the wide. */
+  poster() { const c = this.cut; c.home(0); c.step(0, this.fit, 0); this.lens.iris = 1; this.lens.punch = 0; this.lens.lines = 0; }
+
+  // ---- sound & speech ----
+  fx = sfx; music = music;
+  motor(base?: number) { const m = motor(base); this.motors.push(m); return m; }
+  line(key: string) { const l = this.toon.vo[key]; if (!l) throw new Error(`${this.toon.id}: no line "${key}"`); const [voice, how, text] = l.split('|'); return { voice, how, text }; }
+  /** Say a scripted line. Finds the speaker by voice unless told otherwise. */
+  async say(key: string, who?: Actor | null, o: { rate?: number; hold?: number } = {}) {
+    const l = this.line(key), a = who === undefined ? this.actors.find(x => x.voice === l.voice && !x.dead) ?? null : who; if (this.dead) return;
+    this.talk?.s?.stop(); if (this.talk?.a) this.talk.a.amp = 0;
+    const s = this.auto ? mime(this.pack, key, () => this.now) : speak(this.pack, key, o.rate), dur = s?.dur ?? (this.pack?.cues[key]?.[1] ?? 0.7 + l.text.length * 0.056);
+    const t = { a, s, end: this.now + dur }; this.talk = t; this.said.push({ key, at: this.now, dur, cue: this.pack?.cues[key]?.[0] ?? 0 }); this.cap(l.text, l.voice); if (this.earOf !== a) this.prevTalker = this.earOf; a?.inhale(); this.cut.say(a, dur);
+    const crowd = () => this.actors.filter(x => x !== a && !x.dead && x.visible); if (dur > 2.6) void this.wait(dur * rnd(0.4, 0.62)).then(() => { if (this.talk === t) for (const x of crowd()) if (Math.random() < 0.6) x.hear(false); });
+    await this.until(() => this.now >= t.end || this.talk !== t); if (this.talk === null || this.talk === t) { this.cut.done(); crowd().forEach((x, i) => { if (Math.random() < 0.72) void this.wait(i * 0.07).then(() => x.hear(true)); }); await this.wait(o.hold ?? 0.16); if (!this.talk) this.cap(''); }
+  }
+  hush() { this.talk?.s?.stop(); if (this.talk?.a) this.talk.a.amp = 0; this.talk = null; this.cap(''); }
+  get talking() { return !!this.talk; }
+  cap(text: string, voice = '') { const c = this.el.caption; c.textContent = mods.legal && text ? text.replace(/([.!?])(?=\s|$)/, ', allegedly$1') : text; c.style.color = VOICE_TINT[voice] ?? '#fff'; c.hidden = !text; }
+  hud(text: string) { this.el.hud.textContent = text; this.el.hud.hidden = !text; }
+  card(text: string, dur = 1.6, cls = '') { const d = document.createElement('div'); d.className = 'card ' + cls; d.textContent = text; this.el.over.append(d); return this.wait(dur).then(() => d.remove()); }
+
+  // ---- mess ----
+  /** A short-lived bit of drawing. f gets 0..1. */
+  sprite(m: THREE.Object3D, dur: number, f: (k: number, dt: number) => void) { this.scene.add(m); this.sprites.push({ m, t: 0, dur, f }); f(0, 0); return m; }
+  private effects(dt: number) { for (let i = this.sprites.length - 1; i >= 0; i--) { const s = this.sprites[i]; s.t += dt; if (s.t >= s.dur) { this.scene.remove(s.m); const w = s.m as THREE.Mesh; if (w.userData.word) { (w.material as THREE.MeshBasicMaterial).map?.dispose(); (w.material as THREE.Material).dispose(); w.geometry.dispose(); } this.sprites.splice(i, 1); } else s.f(s.t / s.dur, dt); } }
+  /** A comic-book noise. */
+  word(text: string, x: number, y: number, z = 1.5, color = '#ffd23e', size = 1) {
+    const cv = document.createElement('canvas'), c = cv.getContext('2d')!; cv.width = 768; cv.height = 256; let px = 150; do { c.font = `${px}px Chango, sans-serif`; px -= 6; } while (c.measureText(text).width > 690); c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round'; c.lineWidth = 40; c.strokeStyle = INK; c.strokeText(text, 384, 134); c.lineWidth = 18; c.strokeStyle = '#fff'; c.strokeText(text, 384, 128); const g = c.createLinearGradient(0, 70, 0, 190); g.addColorStop(0, '#fff6c0'); g.addColorStop(0.45, color); g.addColorStop(1, '#f2402c'); c.fillStyle = g; c.fillText(text, 384, 128);
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; const m = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 1.2), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthTest: false })); m.renderOrder = 60; m.userData.word = true; m.position.set(clamp(x, -4, 4), clamp(y, 1, 4.6), z); { const e = V.copy(m.position).project(this.cam), hw = (1.75 * size * 1.1) / (this.cam.position.distanceTo(m.position) * Math.tan((this.cam.fov * Math.PI) / 360) * this.cam.aspect), lim = Math.max(0, 0.97 - hw), hv = hw * this.cam.aspect * 0.32; if (e.z < 1) { e.x = clamp(e.x, -lim, lim); e.y = clamp(e.y, -0.6, Math.max(0, 0.96 - hv)); m.position.copy(e.unproject(this.cam)); } } const r = rnd(-0.16, 0.16); this.sprite(m, 0.85, k => { const s = size * (k < 0.16 ? 0.3 + (k / 0.16) * 1 : k < 0.26 ? 1.3 - (k - 0.16) * 3 : 1 + (k - 0.26) * 0.12); m.scale.set(s, s, 1); m.quaternion.copy(this.cam.quaternion); m.rotateZ(r * (1 - k * 0.3)); m.visible = k < 0.8 || Math.floor(k * 40) % 2 === 0; });
+  }
+  private star(x: number, y: number, z: number, R: number, c: string, n = 9, dur = 0.3, glow = 0.8) { const m = M(G.slab(spikes(n), 0.04), c, { at: [x, y, z], glow, line: 0.007, gloss: 0 }), r = rnd(6); m.castShadow = false; this.sprite(m, dur, k => { m.scale.setScalar(R * (k < 0.3 ? 0.3 + k * 2.6 : 1.08 - (k - 0.3) * 1.3)); m.quaternion.copy(this.cam.quaternion); m.rotateZ(r + k * 0.5); }); }
+  /** Feelings, drawn in the air. */
+  private acted(a: Actor, what: string, n: number) {
+    const f = a.parts.face; if (!f || !a.visible) return; const p = f.getWorldPosition(new THREE.Vector3()), S = a.getWorldScale(new THREE.Vector3()).x, m = a.moodName;
+    if (what === 'land' || what === 'step') { a.getWorldPosition(p); if (p.y > 0.5) return; const N = what === 'land' ? 7 : 1; for (let i = 0; i < N; i++) { const s = N > 1 ? (i % 2 ? 1 : -1) : -Math.sign(a.rotation.y) || rnd(-1, 1), q = M(G.ball(1), '#f3ead9', { at: [p.x + s * 0.4 * S, 0.1, p.z + rnd(-0.2, 0.4)], scale: 0.1, line: 0.004, gloss: 0 }), vx = s * rnd(0.6, 1.9) * (0.4 + n), r = rnd(0.12, 0.26) * (0.5 + n * 0.6) * S; q.castShadow = false; this.sprite(q, rnd(0.35, 0.6), (k, dt) => { q.position.x += vx * dt * (1 - k); q.position.y += dt * 0.5; q.scale.setScalar(r * Math.sin(Math.min(1, k * 1.5 + 0.25) * Math.PI * 0.98) + 0.001); }); } if (what === 'land' && n > 0.7) this.shake(0.3); return; }
+    if (n < 0.3 || a.getWorldPosition(new THREE.Vector3()).z < -3 || this.now < 0.8) return; const y = p.y + 0.95 * S;
+    if (m === 'shock') for (let i = 0; i < 5; i++) { const an = 1.571 + (i - 2) * 0.42, l = M(G.pill(0.045, 0.42), '#ffd23e', { rot: [0, 0, an - 1.571], glow: 0.7, line: 0.005 }); l.castShadow = false; this.sprite(l, 0.5, k => { const d = (0.75 + Math.min(1, k * 4) * 0.55) * S; l.position.set(p.x + Math.cos(an) * d, p.y + 0.3 * S + Math.sin(an) * d, p.z + 0.1); l.scale.set(S, S * Math.sin(Math.min(1, k * 1.15 + 0.12) * 3.1) + 0.01, S); }); }
+    if (m === 'scared' || m === 'sad') for (let i = 0; i < (m === 'sad' ? 1 : 4); i++) { const s = i % 2 ? 1 : -1, d = M(G.soft([[0, 0], [0.1, 0.04], [0.12, 0.13], [0.05, 0.27], [0, 0.36]]), '#7fd4ff', { line: 0.004, gloss: 1 }), vx = s * rnd(0.9, 1.9), v0 = rnd(1.6, 2.8); d.castShadow = false; this.sprite(d, 0.75, k => { const t = k * 0.75; m === 'sad' ? d.position.set(p.x + 0.26 * S, p.y - 0.15 - k * 0.8 * S, p.z + 0.28 * S) : d.position.set(p.x + s * 0.6 * S + vx * t, y - 0.25 + v0 * t - 5 * t * t, p.z); d.rotation.z = m === 'sad' ? 0 : -s * 0.7; d.scale.setScalar(S * (1 - k * k * k)); }); }
+    if (m === 'angry') for (let i = 0; i < 8; i++) { const s = i % 2 ? 1 : -1, q = M(G.ball(1), '#fff6f0', { scale: 0.01, line: 0.0045, gloss: 0 }), dl = Math.floor(i / 2) * 0.13; q.castShadow = false; this.sprite(q, 0.55 + dl, k => { const u = clamp((k * (0.55 + dl) - dl) / 0.55); q.position.set(p.x + s * (0.75 + u * 0.9) * S, p.y + (0.35 + u * 0.8) * S, p.z - 0.3 * S); q.scale.setScalar(0.001 + Math.sin(u * 3.14) * 0.21 * S); }); }
+    if (m === 'happy' || m === 'smug') for (let i = 0; i < (m === 'smug' ? 1 : 4); i++) { const an = 0.5 + i * 0.75, k0 = i * 0.1, q = M(G.slab(spikes(4, 0.28), 0.05), '#fff3a0', { glow: 0.9, line: 0.005, gloss: 0 }); q.castShadow = false; this.sprite(q, 0.55 + k0, k => { const u = clamp((k * (0.55 + k0) - k0) / 0.55); m === 'smug' ? q.position.set(p.x + 0.42 * S, p.y + 0.12 * S, p.z + 0.45 * S) : q.position.set(p.x + Math.cos(an) * 1.15 * S, p.y + (0.25 + Math.sin(an) * 0.95) * S, p.z + 0.2); q.rotation.z = u * 1.6; q.scale.setScalar(0.001 + Math.sin(u * 3.14) * (m === 'smug' ? 0.34 : 0.24) * S); }); }
+    if (m === 'crazy') for (let i = 0; i < 4; i++) { const q = M(G.slab(spikes(5, 0.45), 0.08), ['#ffd23e', '#ff4e64', '#58ffe0', '#ffd23e'][i], { glow: 0.5, line: 0.005 }); q.castShadow = false; this.sprite(q, 1.5, k => { const an = k * 11 + i * 1.571; f.getWorldPosition(p); q.position.set(p.x + Math.cos(an) * 0.95 * S, p.y + 0.95 * S + Math.sin(an * 2) * 0.05, p.z - 0.5 + Math.sin(an) * 0.6 * S); q.rotation.set(0, k * 9, 0.3); q.scale.setScalar(0.17 * S * Math.min(1, k * 8, (1 - k) * 8) + 0.001); }); }
+  }
+  private physics(dt: number) {
+    for (let i = this.bits.length - 1; i >= 0; i--) {
+      const b = this.bits[i]; b.life -= dt; b.v.y -= b.g * dt; b.m.position.addScaledVector(b.v, dt); if (b.goo) { const s = Math.min(1.1, b.v.length() * 0.09); b.m.quaternion.setFromUnitVectors(UP, V.copy(b.v).normalize()); b.m.scale.set(b.r * (1 - s * 0.3), b.r * (1 + s), b.r * (1 - s * 0.3)); } else { b.m.rotation.x += b.w.x * dt; b.m.rotation.z += b.w.z * dt; }
+      if (b.m.position.y < b.r && b.v.y < 0 && b.g > 0) {
+        if (b.goo) { this.puddle(b.m.position.x, b.m.position.z, b.goo, b.r * rnd(1.4, 2.6)); this.scene.remove(b.m); this.bits.splice(i, 1); continue; }
+        b.m.position.y = b.r; b.v.y *= -0.42; b.v.x *= 0.6; b.v.z *= 0.6; b.w.multiplyScalar(0.55); if (Math.abs(b.v.y) < 0.6) b.v.y = 0;
+      }
+      if (b.fade) b.m.scale.multiplyScalar(1 - dt * 1.6);
+      if (b.life < 0) { if (b.goo || b.fade) this.scene.remove(b.m); this.bits.splice(i, 1); }
+    }
+  }
+  toss(m: THREE.Object3D, v: V3, o: { life?: number; r?: number; goo?: string; fade?: boolean; g?: number; spin?: number } = {}) { this.scene.attach(m); this.bits.push({ m, v: new THREE.Vector3(...v), w: new THREE.Vector3(rnd(-1, 1), 0, rnd(-1, 1)).multiplyScalar(o.spin ?? 9), life: o.life ?? 9, r: o.r ?? 0.15, goo: o.goo, fade: o.fade, g: o.g ?? 13 }); }
+  puddle(x: number, z: number, c: string, r = 0.4) { const p = new THREE.Mesh(blob(Math.floor(rnd(6))), toon(c, { gloss: 1 })), sx = r * rnd(0.85, 1.4); p.position.set(x, 0.008 + rnd(0.012), Math.max(-5, z)); p.rotation.y = rnd(6); p.receiveShadow = true; this.scene.add(p); void this.run2(0.28, k => { p.scale.set(sx * k, 1, r * k); }, 'back'); }
+  splat(x: number, y: number, z: number, c = '#d7263d', n = 14, power = 5) { sfx('splat'); this.cut.action(0.6); this.cut.punch(0.35); this.star(x, y, z + 0.2, 0.3 * power * 0.5, c, 11, 0.2, 0); for (let i = 0; i < n * 1.7; i++) { const r = i < n ? rnd(0.06, 0.22) : rnd(0.03, 0.07), m = M(G.ball(1), c, { at: [x, y, z], scale: r, line: 0.005, gloss: 1 }); this.scene.add(m); this.toss(m, [rnd(-1, 1) * power, rnd(0.2, 1.2) * power, rnd(-0.4, 1) * power * 0.7], { goo: c, r }); } }
+  boom(x: number, y: number, z = 0, size = 1) {
+    sfx('boom'); this.shake(1.3 * size); if (!calm) this.flash('#fff6c9', 0.16); LIGHT.pop.value.set(x, y, z + 1.5, this.popV = 2.4 * size); this.star(x, y, z + 0.9, 2.5 * size, '#ff6a1f', 13, 0.4); this.star(x, y, z + 1.0, 1.8 * size, '#ffdf3e', 11, 0.34, 1.2); this.star(x, y, z + 1.1, 1.0 * size, '#ffffff', 9, 0.26, 1.8); if (size >= 0.7) this.word(any(['BOOM!', 'KABOOM!', 'BLAM!', 'KRAK!']), x, y + 1.4 * size, z + 2, '#ffd23e', Math.min(1.25, 0.6 + size * 0.45));
+    const ring = new THREE.Mesh(G.ring(1, 0.05), flat('#fff6d8')); this.sprite(ring, 0.42, k => { ring.position.set(x, y, z); ring.quaternion.copy(this.cam.quaternion); const s = (0.6 + (1 - (1 - k) ** 3) * 4.6) * size; ring.scale.set(s, s, s * (1 - k)); });
+    const hot = ['#fff3b0', '#ffc02e', '#ff7a1f', '#c8443a', '#6b5162', '#514760'].map((c, i) => toon(c, { gloss: 0, ...(i < 3 ? { glow: 1 - i * 0.3 } : {}) }));
+    // the fireball: a big quick middle, a crown thrown outward, then smoke that climbs and comes apart
+    const lump = (R: number, vx: number, vy: number, vz: number, up: number, dur: number, late: number) => { const m = M(G.puff(Math.floor(rnd(5))), '#ffc02e', { at: [x, y, z], scale: 0.1, line: 0.005, gloss: 0 }), w = rnd(-2.4, 2.4), sq = rnd(0.86, 1.1); m.castShadow = false; m.rotation.set(rnd(6), rnd(6), rnd(6)); this.sprite(m, dur, (k, dt) => { const d = Math.exp(-k * 5.5); m.position.x += vx * dt * d * 2.6; m.position.y = Math.max(R * 0.45, m.position.y + (vy * d * 2.6 + up * Math.min(1, k * 3)) * dt); m.position.z += vz * dt * d; m.rotation.z += w * d * dt; m.rotation.x += w * 0.25 * dt; m.material = hot[clamp(Math.floor((k + late) * 9), 0, 5)]; const g = k < 0.14 ? 0.3 + k * 5.4 : 1.056 * (1 - ((k - 0.14) / 0.86) ** 1.7); m.scale.set(R * g + 0.001, R * g * sq + 0.001, R * g + 0.001); }); };
+    for (let i = 0; i < 4; i++) lump(rnd(0.7, 0.95) * size, rnd(-0.5, 0.5) * size, rnd(-0.2, 0.7) * size, rnd(0, 0.5), rnd(0.5, 1.2), rnd(0.8, 1.05), -0.05);
+    for (let i = 0; i < 13; i++) { const a = (i / 13) * 6.28 + rnd(-0.2, 0.2), sp = rnd(1.8, 4.4) * size; lump(rnd(0.26, 0.55) * size, Math.cos(a) * sp, Math.sin(a) * sp * 0.9, rnd(-0.8, 1) * size, rnd(0.5, 1.6), rnd(0.7, 1.3), rnd(-0.02, 0.16)); }
+    for (let i = 0; i < 7; i++) lump(rnd(0.3, 0.6) * size, rnd(-0.7, 0.7) * size, rnd(0.6, 2.2) * size, rnd(-0.6, 0), rnd(1.6, 3), rnd(1.4, 2.1), 0.34);
+    for (let i = 0; i < 14; i++) { const m = new THREE.Mesh(G.pill(0.035, 0.4), toon('#ffd86b', { glow: 1.6 })), a = rnd(6.28), v = new THREE.Vector3(Math.cos(a), Math.sin(a) + 0.4, rnd(-0.3, 0.6)).multiplyScalar(rnd(6, 12) * size); m.position.set(x, y, z); this.sprite(m, rnd(0.35, 0.7), (k, dt) => { v.y -= 14 * dt; m.position.addScaledVector(v, dt); m.quaternion.setFromUnitVectors(UP, V.copy(v).normalize()); m.scale.set(1 - k, 1.5 - k, 1 - k); }); }
+    for (let i = 0; i < 8; i++) { const m = M(G.box(0.24, 0.18, 0.14, 0.03), ['#4b4055', '#6b5162', '#8a7a8a'][i % 3], { at: [x, y, z], scale: rnd(0.6, 1.4) * size, line: 0.005 }); this.scene.add(m); this.toss(m, [rnd(-6, 6) * size, rnd(3, 9) * size, rnd(-1, 4)], { life: 3, r: 0.1, spin: 14 }); }
+    if (y < 3.2) { const s = new THREE.Mesh(blob(2), flat(INK, 0.42)); s.position.set(x, 0.011, z); this.sprite(s, 9, k => { const q = Math.min(1, k * 60) * 1.7 * size * (k > 0.8 ? (1 - k) * 5 : 1); s.scale.set(q, 1, q * 0.7); }); }
+  }
+  puff(x: number, y: number, z = 0, c = '#e9e4ee', n = 6) { for (let i = 0; i < n * 1.6; i++) { const m = M(G.puff(i % 5), c, { at: [x + rnd(-0.3, 0.3), y, z + rnd(-0.1, 0.2)], scale: 0.01, line: 0.005, gloss: 0 }), R = rnd(0.16, 0.42), vx = rnd(-1.3, 1.3), vy = rnd(0.7, 2.3), w = rnd(6); m.castShadow = false; m.rotation.set(w, w * 2, w * 3); this.sprite(m, rnd(0.6, 1.2), (k, dt) => { m.position.x += (vx * (1 - k) + Math.sin(k * 6 + w) * 0.3) * dt; m.position.y += vy * (1 - k * 0.6) * dt; m.scale.setScalar(R * Math.sin(Math.min(1, 0.12 + k * 0.9) * 3.14) + 0.001); }); } }
+  confetti(n = 50, colors = ['#ff4e64', '#ffd23e', '#58ffe0', '#8a4bd6', '#7dff6b']) { for (let i = 0; i < n; i++) { const m = new THREE.Mesh(G.box(0.14, 0.2, 0.02, 0.005), flat(colors[i % colors.length])); m.position.set(rnd(-5.5, 5.5), rnd(5.5, 8), rnd(-2, 2)); this.scene.add(m); this.toss(m, [rnd(-0.6, 0.6), rnd(-1, 0), 0], { life: 6, g: 1.6, r: 0.03, spin: 14 }); } }
+  bills(n = 16, x = 0, y = 3, power = 4) { for (let i = 0; i < n; i++) { const m = M(G.box(0.5, 0.24, 0.03, 0.01), '#7cc46b', { at: [x, y, 0], line: 0.005 }); m.add(new THREE.Mesh(G.ball(0.07), flat('#2f6b34'))); this.scene.add(m); this.toss(m, [rnd(-1, 1) * power, rnd(0.4, 1.3) * power, rnd(-0.3, 1.4)], { life: 8, g: 6, r: 0.03 }); } }
+  /** Take somebody apart. */
+  gib(a: THREE.Object3D, o: { goo?: string | null; power?: number; n?: number; screen?: boolean } = {}) { this.cut.action(0.9);
+    const goo = o.goo === undefined ? '#d7263d' : o.goo, P = o.power ?? 6, c = new THREE.Vector3(), list: THREE.Mesh[] = []; new THREE.Box3().setFromObject(a).getCenter(c);
+    a.traverse(x => { const m = x as THREE.Mesh; if (m.isMesh && !m.userData.ink && m.name !== 'mouth' && m.visible) list.push(m); });
+    if (a instanceof Actor) { a.dead = true; a.amp = 0; this.actors = this.actors.filter(x => x !== a); if (this.talk?.a === a) this.hush(); }
+    const w = new THREE.Vector3();
+    for (const m of list) { m.getWorldPosition(w); const d = w.clone().sub(c).normalize(); this.toss(m, [d.x * P * rnd(0.4, 1.1) + rnd(-1, 1), Math.abs(d.y) * P * 0.8 + rnd(1, P * 0.8), d.z * P * 0.4 + rnd(0, 2)], { life: 30, r: 0.12 }); }
+    a.removeFromParent(); if (goo) { this.splat(c.x, c.y, c.z, goo, o.n ?? 22, P); this.word(any(['SPLAT!', 'SPLORT!', 'GLORP!', 'SPLOOSH!']), c.x, c.y + 0.9, c.z + 1.6, goo, 0.85); if (o.screen !== false) this.goo(goo, 7); } else sfx('crunch'); this.shake(0.9);
+  }
+  /** Splatter on the glass, i.e. your monitor. */
+  goo(c = '#d7263d', n = 6) { const w = this.el.goo.width, h = this.el.goo.height; for (let i = 0; i < n; i++) { const x = rnd(w), y = rnd(h * 0.75), r = rnd(w * 0.012, w * 0.05); this.drips.push({ x, y, r, v: r * rnd(0.3, 1.1), c, len: 0, born: this.now }); for (let j = 0; j < 5; j++) this.drips.push({ x: x + rnd(-2.6, 2.6) * r, y: y + rnd(-2.2, 2.2) * r, r: r * rnd(0.12, 0.38), v: rnd(3), c, len: 0, born: this.now }); } this.gooDirty = true; }
+  wipe() { this.drips = []; this.gooDirty = true; }
+  private paintGoo() {
+    if (!this.drips.length && !this.gooDirty) return; const cv = this.el.goo, c = cv.getContext('2d')!; c.clearRect(0, 0, cv.width, cv.height); this.gooDirty = false; const n = this.drips.length; this.drips = this.drips.filter(d => this.now - d.born < 7.5); if (n && !this.drips.length) return; const fade = (d: { born: number }) => clamp((7.5 - (this.now - d.born)) / 1.5);
+    for (const pass of [0, 1]) for (const d of this.drips) { if (!pass && d.v > 0.4) { d.len += d.v * 0.05; d.v *= 0.985; } c.globalAlpha = fade(d); c.fillStyle = c.strokeStyle = pass ? d.c : INK; const g = pass ? 0 : 3; c.beginPath(); c.arc(d.x, d.y, d.r + g, 0, 7); c.fill(); if (d.len > 1) { c.lineCap = 'round'; c.lineWidth = d.r * 0.62 + g * 2; c.beginPath(); c.moveTo(d.x, d.y); c.lineTo(d.x, d.y + d.r + d.len); c.stroke(); c.beginPath(); c.arc(d.x, d.y + d.r + d.len, d.r * 0.42 + g, 0, 7); c.fill(); } }
+    c.fillStyle = 'rgba(255,255,255,.45)'; for (const d of this.drips) if (d.r > 9) { c.globalAlpha = fade(d); c.beginPath(); c.ellipse(d.x - d.r * 0.34, d.y - d.r * 0.36, d.r * 0.2, d.r * 0.11, -0.7, 0, 7); c.fill(); } c.globalAlpha = 1;
+  }
+
+  // ---- the control deck ----
+  private btn(p: Pick | string, cls = '') { const b = document.createElement('button'); b.type = 'button'; b.className = 'key ' + cls; const o = typeof p === 'string' ? { t: p } : p; b.textContent = o.t; if (o.c) { b.style.setProperty('--k', o.c); const q = new THREE.Color(o.c); if (0.2126 * q.r + 0.7152 * q.g + 0.0722 * q.b < 0.18) b.style.color = '#fff'; } return b; }
+  clearDeck(msg = '') { this.asking = false; this.el.deck.replaceChildren(); this.el.deck.className = 'deck'; this.el.prompt.textContent = msg; }
+  ask(msg: string) { this.el.prompt.textContent = msg; }
+  private wake() { this.asking = true; if (!this.auto) this.wentAt = this.now; }
+  private bot(n: number) { this.seed = (this.seed * 48271) % 2147483647; return this.seed % n; }
+  /** A row of buttons. Resolves with the index pressed. */
+  async pick(opts: (Pick | string)[], prompt = '', o: { style?: 'speeds' | 'choice'; time?: number; disabled?: number[]; keep?: boolean } = {}): Promise<number> {
+    this.clearDeck(prompt); this.wake(); let got = -1; const end = o.time ? this.now + o.time : Infinity; this.el.deck.classList.add(o.style ?? 'choice');
+    opts.forEach((p, i) => { const b = this.btn(p); if (o.disabled?.includes(i)) b.disabled = true; b.onclick = () => { if (got < 0) { sfx('click'); b.classList.add('on'); got = i; } }; this.el.deck.append(b); });
+    if (this.auto) { const ok = opts.map((_, i) => i).filter(i => !o.disabled?.includes(i)), at = this.now + 0.4, i = ok[this.bot(ok.length)]; await this.until(() => this.now > at); got = i; }
+    await this.until(() => got >= 0 || this.now > end); if (!o.keep) this.clearDeck(); return got;
+  }
+  /** Hammer one button. true if they made it. */
+  async mash(text: string, n: number, prompt = '', o: { time?: number; decay?: number; tick?: (k: number, hit: boolean) => void; c?: string } = {}) {
+    this.clearDeck(prompt); this.wake(); let v = 0; const b = this.btn({ t: text, c: o.c }, 'big'), m = document.createElement('i'); m.className = 'meter'; this.el.deck.classList.add('mash'); this.el.deck.append(b, m);
+    const hit = () => { v += 1; o.tick?.(clamp(v / n), true); }; b.onclick = () => { sfx('click'); hit(); }; const end = o.time ? this.now + o.time : Infinity; let nb = 0;
+    const off = this.every(dt => { v = Math.max(0, v - (o.decay ?? 0) * dt); m.style.setProperty('--v', String(clamp(v / n))); o.tick?.(clamp(v / n), false); if (this.auto && this.now > nb) { nb = this.now + 0.09; hit(); } });
+    await this.until(() => v >= n || this.now > end); off(); this.clearDeck(); return v >= n;
+  }
+  /** Press and hold. Resolves on release with how full it got (0..1+). */
+  async hold(text: string, dur: number, prompt = '', o: { tick?: (k: number) => void; max?: number; c?: string } = {}) {
+    this.clearDeck(prompt); this.wake(); let v = 0, dn = false, done = false; const b = this.btn({ t: text, c: o.c }, 'big'), m = document.createElement('i'); m.className = 'meter'; this.el.deck.classList.add('mash'); this.el.deck.append(b, m);
+    b.onpointerdown = () => { dn = true; sfx('click'); }; const rel = () => { if (dn && v > 0.04) done = true; dn = false; }; addEventListener('pointerup', rel); b.onkeydown = e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) dn = true; }; b.onkeyup = rel; const stop = this.auto ? 0.5 + this.bot(10) / 14 : 9;
+    const off = this.every(dt => { if (this.auto) dn = true; if (dn) v += dt / dur; m.style.setProperty('--v', String(clamp(v))); o.tick?.(v); if (v >= (o.max ?? 1) || v > stop) done = true; });
+    await this.until(() => done); off(); removeEventListener('pointerup', rel); this.clearDeck(); return v;
+  }
+  /** A slider with a confirm key. tick fires as it moves. */
+  async dial(min: number, max: number, text: string, prompt = '', o: { start?: number; tick?: (v: number) => void; unit?: string; go?: (v: number) => boolean } = {}) {
+    this.clearDeck(prompt); this.wake(); let done = false; const s = document.createElement('input'); s.type = 'range'; s.min = String(min); s.max = String(max); s.step = 'any'; s.value = String(o.start ?? min); s.setAttribute('aria-label', prompt || text); const b = this.btn(text, 'big'); this.el.deck.classList.add('dial'); this.el.deck.append(s, b);
+    const v = () => +s.value; s.oninput = () => o.tick?.(v()); o.tick?.(v()); b.onclick = () => { if (!o.go || o.go(v())) { sfx('click'); done = true; } else sfx('buzz'); }; let tries = 0;
+    const off = this.every(() => { if (this.auto && tries++ % 5 === 4) { s.value = String(lerp(min, max, tries < 200 ? this.bot(100) / 99 : (tries % 101) / 100)); o.tick?.(v()); if (!o.go || o.go(v())) done = true; } });
+    await this.until(() => done); off(); this.clearDeck(); return v();
+  }
+  /** A text box. They will type something awful into it. */
+  async type(hint: string, prompt = '', fallback = 'asdf') {
+    this.clearDeck(prompt); this.wake(); let done = false; const f = document.createElement('form'), i = document.createElement('input'); i.type = 'text'; i.placeholder = hint; i.maxLength = 60; i.setAttribute('aria-label', prompt); const b = this.btn('Send', 'big'); b.type = 'submit'; f.append(i, b); this.el.deck.classList.add('typing'); this.el.deck.append(f); if (!this.auto && matchMedia('(pointer:fine)').matches) i.focus({ preventScroll: true });
+    i.oninput = () => sfx('type'); f.onsubmit = e => { e.preventDefault(); sfx('click'); done = true; }; if (this.auto) { i.value = fallback; await this.wait(0.4); done = true; } await this.until(() => done); const v = i.value.trim() || fallback; this.clearDeck(); return v;
+  }
+  /** A sweeping needle. Stop it near the middle. Resolves 0 (whiff) to 1 (perfect). */
+  async timing(text: string, period = 1.3, prompt = '') {
+    this.clearDeck(prompt); this.wake(); let done = false, x = 0; const b = this.btn(text, 'big'), m = document.createElement('i'); m.className = 'needle'; this.el.deck.classList.add('mash'); this.el.deck.append(b, m); b.onclick = () => { sfx('click'); done = true; }; const s = this.now, at = this.auto ? this.now + 0.3 + this.bot(20) / 20 : Infinity;
+    const off = this.every(() => { x = Math.sin(((this.now - s) / period) * Math.PI * 2); m.style.setProperty('--v', String((x + 1) / 2)); if (this.now > at) done = true; }); await this.until(() => done); off(); this.clearDeck(); return 1 - Math.abs(x);
+  }
+  /** Clickable things on stage. onTap returns true to use that target up. */
+  async tap(targets: { o: THREE.Object3D; name: string; r?: number; dy?: number; quiet?: boolean }[], prompt: string, o: { onTap?: (i: number) => boolean | void; need?: number; time?: number; stop?: () => boolean } = {}): Promise<number> {
+    this.clearDeck(prompt); this.wake(); let hits = 0, lastHit = -1; const need = o.need ?? 1, end = o.time ? this.now + o.time : Infinity, v = new THREE.Vector3(), bs: HTMLButtonElement[] = [];
+    const go = (i: number) => { const u = o.onTap ? o.onTap(i) : true; lastHit = i; if (u !== false) hits++; if (u === true) { bs[i].remove(); } };
+    targets.forEach((t, i) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'hot' + (t.quiet ? ' quiet' : ''); b.setAttribute('aria-label', t.name); b.onclick = e => { e.stopPropagation(); if (hits < need) go(i); }; bs.push(b); this.el.over.append(b); });
+    const place = () => { const W = this.el.host.clientWidth, H = this.el.host.clientHeight; targets.forEach((t, i) => { let vis = true; for (let p: THREE.Object3D | null = t.o; p; p = p.parent) { if (!p.visible) vis = false; if (!p.parent && p !== this.scene) vis = false; } t.o.getWorldPosition(v); v.y += t.dy ?? 0; const d = v.distanceTo(this.cam.position); v.project(this.cam); const px = ((t.r ?? 0.6) / d) * H * 4.0; const b = bs[i]; b.style.display = vis ? '' : 'none'; b.style.transform = `translate(${((v.x + 1) / 2) * W}px,${((1 - v.y) / 2) * H}px) translate(-50%,-50%)`; b.style.width = b.style.height = Math.max(34, px) + 'px'; }); };
+    let nb = this.now + 0.4; place(); const clean = () => bs.forEach(b => b.remove()); this.hot.push(clean);
+    const off = this.every(() => { place(); if (this.auto && this.now > nb && hits < need) { nb = this.now + 0.3; const live = bs.map((b, i) => i).filter(i => bs[i].isConnected && bs[i].style.display !== 'none'); if (live.length) go(live[this.bot(live.length)]); } });
+    await this.until(() => hits >= need || this.now > end || !!o.stop?.()); off(); clean(); this.clearDeck(); return need > 1 ? hits : lastHit;
+  }
+  end(line: string, score?: string) { this.ended = true; const a = this.earOf && !this.earOf.dead && this.earOf.parent ? this.earOf : this.actors[0]; this.spot = a ? (a.parts.face ?? a).getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0, 2, 0); this.irisTo = 0.4; this.clearDeck(); this.cap(''); this.onEnd?.(line, score); return this.until(() => false); }
+}

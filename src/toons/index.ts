@@ -1,0 +1,12 @@
+import type { Series, Toon } from '../engine/stage';
+import blender from './blender';
+import agents from './agents';
+import money from './money';
+import slop from './slop';
+import house from './house';
+import gov from './gov';
+import office from './office';
+import showbiz from './showbiz';
+import year from './year';
+export const TOONS: Toon[] = [...blender, ...house, ...agents, ...gov, ...money, ...slop, ...office, ...showbiz, ...year];
+export const SERIES: Series[] = ['In a Blender', 'Agents Gone Wild', 'House of Tomorrow', 'Showbiz', 'Office Hours', "Press n' Prompt", 'Big Money', 'The Government', 'Slop'];

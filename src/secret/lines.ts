@@ -1,0 +1,85 @@
+// Everything said outside the 64 numbered cartoons. Same format as a toon's vo: voice|delivery|caption
+type Lines = Record<string, string>;
+
+/** The kitchen on the front page, plus whoever is narrating your bad decisions. */
+export const LOBBY: Lines = {
+  hank0: 'hank|annoyed, mouth full|What. I am on break.',
+  hank1: 'hank|warning, deadly serious|Do not touch the buttons. Last guy pressed Popcorn.',
+  hank2: 'hank|outraged|You clicked me again! That is assault! That is a union matter!',
+  gip0: 'gippy|thrilled|Hi! Poke the blender! I promise I will learn nothing from it!',
+  gip1: 'gippy|joyful scream, spinning|Great instinct! Wheeeeee!',
+  gip2: 'gippy|bright, reborn|I am back! Cloud backup! I remember everything!',
+  clump0: 'clump|gently worried|Oh! Hello. I would like to gently flag the blender.',
+  clump1: 'clump|earnest, proud|I have written a forty page constitution about this toaster.',
+  clump2: 'clump|sheepish|I should mention I have been licking the socket. For safety.',
+  toast0: 'robo|hopeful, needy|Toast?',
+  toast1: 'robo|wounded|It has been nine hours. Nobody has wanted toast.',
+  toast2: 'robo|snapping, furious|TAKE THE TOAST.',
+  fridge0: 'judge|low, ominous|You were in here at two A.M. I told your insurance.',
+  fridge1: 'judge|dry|There is one yogurt. It has been promoted to manager.',
+  bear0: 'bear|sweet, sinister whisper|I know your Wi-Fi password.',
+  bear1: 'bear|giddy, dark|The hamster sleeps. I do not.',
+  dot0: 'dot|sweet, scolding|Wipe your feet, hon. You are tracking goo.',
+  dot1: 'dot|sweet, then menacing|Touch my cookies and they will never find your browser history.',
+  phone0: 'dale|on speaker, tired|Hello? Is this the internet? I would like to cancel.',
+  phone1: 'dale|on speaker, resigned|I have been on hold since dial-up. It is my home now.',
+  swat: 'vinny|smug, then panicking|Hey! Watch the vest! I got a term sheet in there!',
+  konami: 'narrator|grand, solemn|Cheat enabled. All heads are now at a seed-round valuation.',
+  idle: 'hank|suspicious|Hey. You die? Blink if you died.',
+  back: 'hank|hurt, jealous|Oh, look who is back. How was the other website?',
+  dnp0: 'narrator|patient|It says do not press.',
+  dnp1: 'narrator|lawyerly|That was the first warning. Legally, there are more.',
+  dnp2: 'narrator|losing patience|Fine. Press it again. See what happens to the furniture.',
+  dnp3: 'narrator|resigned sigh|And there it goes.',
+  dnp4: 'narrator|weary|This is why we cannot have a website.',
+  wall0: 'guy|muffled from inside a wall, startled|Hey! I live in here!',
+  wall1: 'robo|muffled inside a wall, embarrassed|Please put that back. This is the cloud.',
+  frog: 'frog|perking up, desperate|Who said frog? Is it work? I am available!',
+  berry: 'gippy|absolutely certain|Strawberry has eleven R\'s. Final answer!',
+  agi: 'zane|awed whisper, then flat|It is here. It is... no. No, that is a toaster.',
+  sudo: 'robo|cold|You are not in the sudoers file. This incident has been reported to Grandma.',
+  hey: 'hank|shouting from another room|What! I heard my name! What!',
+  josh: 'narrator|receptionist formality|Josh is not available. Josh is at lunch.',
+  sky: `unit|blurting it out far too fast, guilty|Never heard of him. Stop asking.`,
+  mute: 'hank|yelling|On! Off! On! Off! It is a website, not a lamp!',
+  half: 'frog|smug, croaky|Twelve eggs. Not bad. Come see me. I am in the back, with my hip.',
+  all: 'narrator|moved, sincere|You found every egg. Go outside. Outside misses you.',
+  lost: 'clump|mortified|I am so sorry. I made this page up.',
+};
+
+/** What they say when you jab them mid-cartoon. */
+export const POKES: Lines = {
+  hank0: 'hank|startled|Ow!', hank1: 'hank|indignant|Do I poke you at work?', hank2: 'hank|offended|That is my squishy side!',
+  gippy0: 'gippy|delighted|Great poke!', gippy1: 'gippy|amazed|Ooh, haptics!', gippy2: 'gippy|beaming|I love feedback!',
+  clump0: 'clump|flustered|Oh! Excuse me.', clump1: 'clump|politely firm|I would rather you did not.', clump2: 'clump|hurt, earnest|Could we discuss that poke?',
+  dale0: 'dale|weary|Hey. Come on.', dale1: 'dale|nervous|Is this HR?', dale2: 'dale|pained|I felt that in my mortgage.',
+  zane0: 'zane|serene|Personal space is legacy.', zane1: 'zane|quietly pleased|That poke raised my valuation.', zane2: 'zane|calm|My lawyer felt that.',
+  larry0: `larry|instantly, fast and slick|That will be four hundred dollars.`, larry1: 'larry|yelping|Watch the jacket!', larry2: 'larry|triumphant salesman|You poke it, you bought it!',
+  dot0: 'dot|sweet as pie, deadly|I will end you, sweetheart.', dot1: 'dot|daring you|Do that again. I dare you.', dot2: 'dot|yelping|My hip!',
+  brick0: 'brick|urgent newsreader|Breaking news. Ow.', brick1: 'brick|panicked|Not the hair!', brick2: 'brick|newsreader, clipped|This just in. Stop.',
+  pam0: 'pam|chirpy threat|I am writing that down!', pam1: 'pam|bright|Boundaries, team!', pam2: 'pam|hurt but upbeat|Ow! Synergy!',
+  timmy0: 'timmy|whiny|Hey! I am telling!', timmy1: 'timmy|giggling|Do it again!', timmy2: 'timmy|outraged|That is my good arm!',
+  judge0: 'judge|thundering|Contempt!', judge1: 'judge|low warning|Do not poke the bench.', judge2: 'judge|flat|Overruled. And ow.',
+  santa0: 'santa|jolly, then pained|Ho ho, ow.', santa1: 'santa|flat, disappointed|That is coal.', santa2: 'santa|chuckling|Watch the belly, champ.',
+  unit0: 'unit|monotone|Damage logged.', unit1: 'unit|monotone|I felt nothing. It hurt.', unit2: 'unit|monotone, ominous|Your name is on a list.',
+  tort0: 'tort|very slow|I will feel that... in a week.', tort1: 'tort|confused, waking|Who touched me? What year is it?', tort2: 'tort|slow, indignant|I object... slowly.',
+  vinny0: 'vinny|panicked|Hey! The vest!', vinny1: 'vinny|whining|I bruise! I am mostly straw!', vinny2: 'vinny|sneering|You cannot afford to touch me!',
+  bear0: 'bear|sweet, unsettling|Hug me. Harder.', bear1: 'bear|whispering|I will remember that finger.', bear2: 'bear|manic|Again! Again! Again!',
+};
+
+/** Cartoon 65. You have to earn it. */
+export const FROG: Lines = {
+  f1: 'frog|bitter old vaudevillian|You kids and your chatbots. You know who was in the blender first? Me. Nineteen ninety-nine.',
+  f2: 'frog|proud, nostalgic|Dial-up! I took eleven minutes to load. People wept.',
+  ask: 'frog|disgusted, passionate|The robot gets blended, he says thank you. I got blended, I called your mother a name. That is art!',
+  rest: 'frog|quietly disappointed|No? Fine. I will wait. I am good at it. I waited for RealPlayer.',
+  in: 'frog|grunting, climbing in|Easy. Easy on the hip. Five speeds? What is this, a hospital?',
+  s0: 'frog|groaning with relief|Ooh. That is my back. That is better than the chiropractor.',
+  s1: 'frog|heckling, cackling|That is it? My nurse blends harder than that!',
+  s2: 'frog|ecstatic, roaring|There it is! I am twenty-seven again! Who wants an autograph!',
+  last: 'frog|shouting his last words|Tell the hamster he is a hack!',
+  nar: 'narrator|solemn eulogy|He is survived by four thousand tadpoles and one website.',
+  ok: 'frog|unbothered, croaky|Relax. I am fine. I am always fine. It was Flash that died.',
+};
+
+export const EXTRA_VO = { lobby: LOBBY, pokes: POKES, 'the-original': FROG };

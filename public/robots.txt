@@ -1,0 +1,5 @@
+# Hello, robot. Come in. Wipe your sensors.
+# There's a blender in the kitchen. Do not get in the blender.
+# (There are 36 eggs. You don't get to count this as one.)
+User-agent: *
+Allow: /
