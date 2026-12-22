@@ -1,10 +1,10 @@
 """One actor per character. Re-voices every chosen take through that character's single approved reference with Seed-VC,
 which keeps the performance (words, timing, melody) and replaces the throat. Pitch is pulled toward the reference too, but only
 as far as it needs to be: a scream should still be higher than a mumble.
-usage: same.py <seed-vc checkout> <lines.json> <takesdir> <picks.json> <refsdir> <outdir> [--only ids.json] [--steps 20]"""
+usage: same.py <seed-vc checkout> <lines.json> <takesdir> <picks.json> <refsdir> <outdir> [--only ids.json] [--steps 20] [--seed 7]"""
 import hashlib, json, os, shutil, sys, time, types
-KEEP = {"bear", "judge", "timmy", "tort", "vinny"} # already the same person every time, and cleaner left alone (blind listening test)
-A = [os.path.abspath(a) if os.path.exists(a) else a for a in sys.argv[1:7]]; src, lines, takes, picks, refs, out = A; out = os.path.abspath(sys.argv[6]); opt = dict(zip(sys.argv[7::2], sys.argv[8::2])); only = set(json.load(open(opt["--only"]))) if "--only" in opt else None; STEPS = int(opt.get("--steps", 20)); os.makedirs(out, exist_ok=True)
+KEEP = {"bear", "dot", "judge", "timmy", "tort", "vinny"} # already the same person every time, and cleaner left alone (blind listening test)
+A = [os.path.abspath(a) if os.path.exists(a) else a for a in sys.argv[1:7]]; src, lines, takes, picks, refs, out = A; out = os.path.abspath(sys.argv[6]); opt = dict(zip(sys.argv[7::2], sys.argv[8::2])); only = set(json.load(open(opt["--only"]))) if "--only" in opt else None; STEPS, SEED = int(opt.get("--steps", 20)), int(opt.get("--seed", 7)); os.makedirs(out, exist_ok=True)
 L = json.load(open(lines)); P = json.load(open(picks)); os.chdir(src); sys.path.insert(0, src)
 import librosa, numpy as np, soundfile as sf, torch, torchaudio
 torch.backends.cudnn.enabled = False
@@ -45,13 +45,13 @@ def convert(paths, who):
     with torch.autocast("cuda", dtype=torch.bfloat16): z = model.cfm.inference(cat, torch.LongTensor([P2 + k for k in n]).to(dev), m2.expand(B, -1, -1), st.expand(B, -1), None, STEPS, inference_cfg_rate=0.7)[:, :, P2:]
     return [vocode(z[i:i + 1, :, :k].float()).squeeze().cpu().numpy() for i, k in enumerate(n)]
 for l in L:
-    if l["voice"] in KEEP and P.get(l["id"]): shutil.copyfile(f"{takes}/{P[l['id']]}.wav", f"{out}/{P[l['id']]}.wav")
+    if l["voice"] in KEEP and P.get(l["id"]) and only is None: shutil.copyfile(f"{takes}/{P[l['id']]}.wav", f"{out}/{P[l['id']]}.wav")
 todo = [l for l in L if P.get(l["id"]) and l["voice"] not in KEEP and (only is None or l["id"] in only) and not os.path.exists(f"{out}/{P[l['id']]}.wav")]; todo = list({l["id"]: l for l in todo}.values()); size = lambda l: os.path.getsize(f"{takes}/{P[l['id']]}.wav"); todo.sort(key=lambda l: (l["voice"], size(l)))
 n, t0, talk = 0, time.time(), 0
 for v in sorted({l["voice"] for l in todo}):
     who, mine = person(v), [l for l in todo if l["voice"] == v]
     for i in range(0, len(mine), 6):
-        b = [P[l["id"]] for l in mine[i:i + 6]]; torch.manual_seed(7)
+        b = [P[l["id"]] for l in mine[i:i + 6]]; torch.manual_seed(SEED)
         for k, y in zip(b, convert([f"{takes}/{k}.wav" for k in b], who)): sf.write(f"{out}/{k}.tmp.wav", y, SR); os.replace(f"{out}/{k}.tmp.wav", f"{out}/{k}.wav"); talk += len(y) / SR
         n += len(b)
     print(f"{v}: {n}/{len(todo)}  {talk:.0f}s of talk in {time.time() - t0:.0f}s", flush=True)
