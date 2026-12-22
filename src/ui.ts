@@ -13,6 +13,8 @@ const list = (key: string) => ({
   add(id: string) { const now = this.get(); if (now.includes(id)) return false; try { localStorage.setItem(key, JSON.stringify([...now, id])); } catch {} return true; },
 });
 export const seen = list('jc-seen'), basket = list('jc-eggs');
+/** One more time through this cartoon. How many is that? */
+export function tally(id: string) { try { const all = JSON.parse(localStorage.getItem('jc-runs') ?? '{}') as Record<string, number>; all[id] = (all[id] ?? 0) + 1; localStorage.setItem('jc-runs', JSON.stringify(all)); return all[id]; } catch { return 1; } }
 
 /** Splatter on the whole page. Slides down, then somebody wipes it. */
 let cv: HTMLCanvasElement | null = null, blobs: { x: number; y: number; r: number; v: number; c: string; len: number }[] = [], born = 0, running = false;
@@ -22,7 +24,7 @@ export function pageGoo(c = '#17b9a6', n = 14) {
   for (let i = 0; i < n; i++) { const x = Math.random() * W, y = Math.random() * H * 0.7, r = u * (0.012 + Math.random() * 0.045); blobs.push({ x, y, r, v: r * (0.4 + Math.random()), c, len: 0 }); for (let j = 0; j < 6; j++) blobs.push({ x: x + (Math.random() - 0.5) * 5.4 * r, y: y + (Math.random() - 0.5) * 4.8 * r, r: r * (0.1 + Math.random() * 0.28), v: Math.random() * 3, c, len: 0 }); }
   born = performance.now(); if (running) return; running = true; const g = cv.getContext('2d')!;
   const f = (now: number) => {
-    const age = (now - born) / 1000; if (age > 6.5) { running = false; g.clearRect(0, 0, cv!.width, cv!.height); return; } requestAnimationFrame(f);
+    const age = (now - born) / 1000; if (age > 6.5) { running = false; cv!.remove(); cv = null; return; } requestAnimationFrame(f);
     g.globalAlpha = age > 5.5 ? 6.5 - age : 1; g.clearRect(0, 0, cv!.width, cv!.height);
     for (const pass of [0, 1]) for (const d of blobs) { if (!pass) { d.len += d.v * 0.045; d.v *= 0.988; } g.fillStyle = g.strokeStyle = pass ? d.c : '#1b1022'; const k = pass ? 0 : 3.5; g.beginPath(); g.arc(d.x, d.y, d.r + k, 0, 7); g.fill(); if (d.len > 1) { g.lineCap = 'round'; g.lineWidth = d.r * 0.62 + k * 2; g.beginPath(); g.moveTo(d.x, d.y); g.lineTo(d.x, d.y + d.r + d.len); g.stroke(); g.beginPath(); g.arc(d.x, d.y + d.r + d.len, d.r * 0.42 + k, 0, 7); g.fill(); } }
     g.fillStyle = 'rgba(255,255,255,.5)'; for (const d of blobs) if (d.r > 10) { g.beginPath(); g.ellipse(d.x - d.r * 0.34, d.y - d.r * 0.36, d.r * 0.2, d.r * 0.11, -0.7, 0, 7); g.fill(); }

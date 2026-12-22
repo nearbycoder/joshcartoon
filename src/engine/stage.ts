@@ -18,7 +18,7 @@ export interface Toon {
 export type Series = 'In a Blender' | "Press n' Prompt" | 'Agents Gone Wild' | 'Big Money' | 'Slop' | 'House of Tomorrow' | 'The Government' | 'Office Hours' | 'Showbiz';
 export interface Pick { t: string; c?: string }
 interface Wait { until: () => boolean; go: () => void }
-const VOICE_TINT: Record<string, string> = { narrator: '#ffffff', hank: '#ffb45e', gippy: '#58ffe0', clump: '#f3a283', vinny: '#c79bff', tort: '#b6e08c', unit: '#ffb067', dale: '#9cc8ff', zane: '#b9b0ff', larry: '#8be397', dot: '#ffa3d3', brick: '#ff9ea9', pam: '#ffc079', timmy: '#ffe07a', judge: '#d3b8ff', santa: '#ff9a9a', bear: '#ecb57a', guy: '#a9dcff', gal: '#ffc7dc', robo: '#9ff0c8', banana: '#ffe95e', frog: '#b5f07a' };
+const VOICE_TINT: Record<string, string> = { narrator: '#ffffff', hank: '#ffb45e', gippy: '#58ffe0', clump: '#f3a283', vinny: '#c79bff', tort: '#b6e08c', unit: '#ffb067', dale: '#9cc8ff', zane: '#b9b0ff', larry: '#8be397', dot: '#ffa3d3', brick: '#ff9ea9', pam: '#ffc079', timmy: '#ffe07a', judge: '#d3b8ff', santa: '#ff9a9a', bear: '#ecb57a', guy: '#a9dcff', gal: '#ffc7dc', robo: '#9ff0c8', banana: '#ffe95e', frog: '#b5f07a', chip: '#bfe8ff', glenda: '#ffd0a0', gus: '#d9c7a8', fay: '#f0b3ff' };
 const ease = { io: (k: number) => k * k * (3 - 2 * k), out: (k: number) => 1 - (1 - k) ** 3, in: (k: number) => k * k * k, back: (k: number) => 1 + 2.7 * (k - 1) ** 3 + 1.7 * (k - 1) ** 2, line: (k: number) => k };
 export type Ease = keyof typeof ease;
 const calm = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
