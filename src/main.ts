@@ -181,6 +181,7 @@ function slate(t: { title: string }, by: string, c: string, who: string) {
 }
 async function toonPage(id: string) {
   const t = byId.get(id); if (!t) return lost(id ?? ''); if (t === ORIGINAL && !unlocked()) return locked();
+  ((window as any).bloodhog ??= []).push(['capture', 'cartoon_opened', { cartoon: t.id }]); // which one, and nothing about who
   document.title = `${t.title} | Josh Cartoon`; const i = TOONS.indexOf(t), R = ROOMS[t.series], next = TOONS[(i + 1) % TOONS.length], shelfAt = SERIES.indexOf(t.series), row = rooms[t.series], k0 = row.indexOf(t), after = [...row.slice(k0 + 1), ...row.slice(0, Math.max(0, k0))], seenIt = seen.get(), fam = [...after.filter(x => !seenIt.includes(x.id)), ...after.filter(x => seenIt.includes(x.id))].slice(0, 4);
   const host = h('div', { class: 'screen' }), over = h('div', { class: 'over' }), goo = h('canvas', { class: 'goo', 'aria-hidden': 'true' }), caption = h('p', { class: 'caption', hidden: true, 'aria-live': 'polite' }), hud = h('p', { class: 'hud', hidden: true }), deck = h('div', { class: 'deck', role: 'group', 'aria-label': 'Your choices', tabindex: -1 }), prompt = h('p', { class: 'prompt', 'aria-live': 'polite' });
   host.append(goo, hud, caption, over); const els: Els = { host, deck, caption, over, hud, goo, prompt }, curtain = h('div', { class: 'curtain' }); host.append(curtain);
